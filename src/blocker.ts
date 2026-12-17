@@ -426,6 +426,14 @@ function onMutations(
       const comment = el.closest(COMMENT_CONTENT_SELECTOR)
       if (comment && comment !== el) applyCommentAiCards(comment)
     }
+    if (m.type === "attributes") {
+      const attrTarget =
+        m.target.nodeType === Node.ELEMENT_NODE ? (m.target as Element) : null
+      if (attrTarget) {
+        hideIfMatches(attrTarget, rules)
+        applyTo(attrTarget, rules)
+      }
+    }
     // React 重渲 actions 会删掉注入按钮;removedNodes 没有新增节点可扫,补回祖先卡
     const targetCard = mutationTargetCard(m)
     if (targetCard) {
@@ -539,7 +547,11 @@ export function start(): void {
       childList: true,
       subtree: true,
       attributes: true,
-      attributeFilter: ["data-za-extra-module", "data-zop"]
+      attributeFilter: [
+        "data-za-extra-module",
+        "data-zop",
+        "data-za-detail-view-path-module"
+      ]
     })
   })
 }
