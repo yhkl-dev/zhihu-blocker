@@ -1,7 +1,7 @@
 // 屏蔽规则数据。单一真相：藏哪、藏啥全靠此文件。
 // 选择器需对 live 站验证；知乎 A/B + 类名混淆会变，失效只改本文件不动逻辑。
 
-export type Category = "feed-ads" | "sidebar" | "ads"
+export type Category = "feed-ads" | "sidebar" | "left-nav" | "ads"
 
 export interface Rule {
   id: string
@@ -24,6 +24,10 @@ export const CATEGORIES: ReadonlyArray<{
   {
     id: "sidebar",
     label: "右侧推荐栏"
+  },
+  {
+    id: "left-nav",
+    label: "左侧导航栏"
   },
   {
     id: "ads",
@@ -58,6 +62,13 @@ export const RULES: ReadonlyArray<Rule> = [
     selector: ".Pc-Business-Card-PcTopFeedBanner",
     category: "feed-ads",
     label: "信息流顶部推广横幅"
+  },
+  {
+    // 2026 TShape 宽屏布局左侧导航:除右侧栏外页面上唯一的 <aside>
+    id: "left-side-nav",
+    selector: "aside:not([data-tshape-right-sidebar])",
+    category: "left-nav",
+    label: "左侧导航栏"
   },
   {
     id: "question-sidebar",

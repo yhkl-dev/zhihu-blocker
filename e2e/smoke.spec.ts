@@ -107,6 +107,10 @@ test("首页:广告/侧栏藏掉、主列占满、按钮注入、规则健康正
     await expect(
       page.locator(".AppHeader a[href*='/creator']")
     ).toHaveAttribute("data-zhihu-blocker-hidden", "1")
+    await expect(page.locator("aside.css-left-nav")).toHaveAttribute(
+      "data-zhihu-blocker-hidden",
+      "1"
+    )
     const mainWidth = await page
       .locator(".Topstory-mainColumn")
       .evaluate((el) => Math.round(el.getBoundingClientRect().width))
