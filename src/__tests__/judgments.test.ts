@@ -1,16 +1,15 @@
 import { describe, expect, it } from "vitest"
 
 import {
-  addWhitelist,
   CACHE_TTL_MS,
   clearJudgments,
   JUDGMENT_MODEL,
   loadJudgments,
-  loadWhitelist,
-  removeWhitelist,
   saveJudgment,
   type Judgment
 } from "../judgments"
+import { sigKey } from "../sig-key"
+import { addWhitelist, loadWhitelist, removeWhitelist } from "../whitelist"
 
 const j = (sig: string, isAd: boolean, ts?: number): Judgment => ({
   sig,
@@ -73,23 +72,28 @@ describe("judgments cache", () => {
     expect(await loadJudgments()).toEqual({})
   })
 
-  it("whitelist add/load", async () => {
+  it("whitelist add/load 存哈希键", async () => {
     await addWhitelist("s1")
     await addWhitelist("s2")
-    expect(await loadWhitelist()).toEqual(["s1", "s2"])
+    expect(await loadWhitelist()).toEqual([sigKey("s1"), sigKey("s2")])
   })
 
   it("whitelist 去重", async () => {
     await addWhitelist("s1")
     await addWhitelist("s1")
-    expect(await loadWhitelist()).toEqual(["s1"])
+    expect(await loadWhitelist()).toEqual([sigKey("s1")])
+  })
+
+  it("空签名不写入白名单", async () => {
+    await addWhitelist("")
+    expect(await loadWhitelist()).toEqual([])
   })
 
   it("removeWhitelist 删除指定项", async () => {
     await addWhitelist("s1")
     await addWhitelist("s2")
-    expect(await removeWhitelist("s1")).toEqual(["s2"])
-    expect(await removeWhitelist("missing")).toEqual(["s2"])
+    expect(await removeWhitelist("s1")).toEqual([sigKey("s2")])
+    expect(await removeWhitelist("missing")).toEqual([sigKey("s2")])
   })
 
   it("whitelist 上限 500,新进旧出", async () => {
@@ -98,8 +102,22 @@ describe("judgments cache", () => {
     }
     const list = await loadWhitelist()
     expect(list).toHaveLength(500)
-    expect(list[0]).toBe("w5")
-    expect(list[499]).toBe("w504")
+    expect(list[0]).toBe(sigKey("w5"))
+    expect(list[499]).toBe(sigKey("w504"))
+  })
+
+  it("旧版 local 原始签名白名单只读兜底", async () => {
+    await chrome.storage.local.set({ aiWhitelist: ["raw1", "raw1", "", 42] })
+    expect(await loadWhitelist()).toEqual([sigKey("raw1")])
+  })
+
+  it("白名单单项不超 sync 8KB 上限", async () => {
+    for (let i = 0; i < 505; i++) await addWhitelist(`w${i}`)
+    const all = await chrome.storage.sync.get("zbWhitelist")
+    const bytes = new TextEncoder().encode(
+      "zbWhitelist" + JSON.stringify(all.zbWhitelist)
+    ).length
+    expect(bytes).toBeLessThanOrEqual(8192)
   })
 
   it("脏条目读回时过滤", async () => {

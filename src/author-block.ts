@@ -2,9 +2,10 @@
 // 按钮塞进 ContentItem-actions 行。样式走 hide.ts 注入的 .zb-btn class。
 
 import { findAuthorCards } from "~src/author"
-import { type BlockedAuthor } from "~src/blocklist"
+import { type BlockedAuthorInput } from "~src/blocklist"
 import { getFullText, getSignature } from "~src/content-sig"
 import { AI_FLAG_ATTR, hideAuthorCard, unhideAuthorCard } from "~src/hide"
+import { sigKey } from "~src/sig-key"
 
 const BLOCK_BTN_ATTR = "data-zhihu-blocker-btn"
 const SAMPLE_BTN_ATTR = "data-zhihu-blocker-sample-btn"
@@ -14,11 +15,11 @@ const ACTIONS_SELECTOR = ".ContentItem-actions"
 export function applyBlocklist(
   root: ParentNode,
   idSet: ReadonlySet<string>,
-  sigSet: ReadonlySet<string>
+  sigKeySet: ReadonlySet<string>
 ): void {
   for (const { card, authorId } of findAuthorCards(root)) {
-    const sig = getSignature(card)
-    if (idSet.has(authorId) || sigSet.has(sig)) {
+    const key = sigKey(getSignature(card))
+    if (idSet.has(authorId) || (key !== "" && sigKeySet.has(key))) {
       hideAuthorCard(card)
     } else {
       unhideAuthorCard(card)
@@ -28,7 +29,7 @@ export function applyBlocklist(
 
 export function injectBlockButtons(
   root: ParentNode,
-  onBlock: (author: BlockedAuthor, btn: HTMLButtonElement) => void
+  onBlock: (author: BlockedAuthorInput, btn: HTMLButtonElement) => void
 ): void {
   for (const { card, authorId, name } of findAuthorCards(root)) {
     if (card.querySelector(`[${BLOCK_BTN_ATTR}]`)) continue

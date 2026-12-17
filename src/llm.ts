@@ -1,12 +1,11 @@
 // DeepSeek 调用纯函数。OpenAI 兼容。
 // 仅 background service worker 调用:避免 content script 跨域 + key 暴露页面上下文。
 import { JUDGMENT_MODEL, type Judgment } from "~src/judgments"
-import type { Sample } from "~src/samples"
+import { MAX_SAMPLE_TEXT, type Sample } from "~src/samples"
 
 const ENDPOINT = "https://api.deepseek.com/chat/completions"
 const MODELS_ENDPOINT = "https://api.deepseek.com/models"
 const MAX_INPUT = 4000
-const SAMPLE_TEXT_LEN = 600
 const SAMPLE_PER_LABEL = 8
 const TIMEOUT_MS = 10000
 
@@ -44,8 +43,8 @@ function pickSamples(
     .filter((s) => s.label === label)
     .sort((a, b) => {
       const diff =
-        overlap(charGrams(b.text.slice(0, 1200)), targetGrams) -
-        overlap(charGrams(a.text.slice(0, 1200)), targetGrams)
+        overlap(charGrams(b.text.slice(0, MAX_SAMPLE_TEXT)), targetGrams) -
+        overlap(charGrams(a.text.slice(0, MAX_SAMPLE_TEXT)), targetGrams)
       return diff !== 0 ? diff : b.ts - a.ts
     })
     .slice(0, SAMPLE_PER_LABEL)
@@ -53,12 +52,12 @@ function pickSamples(
 
 function fewShotBlock(samples: Sample[], targetText: string): string {
   if (samples.length === 0) return ""
-  const targetGrams = charGrams(targetText.slice(0, 1200))
+  const targetGrams = charGrams(targetText.slice(0, MAX_SAMPLE_TEXT))
   const ads = pickSamples(samples, "ad", targetGrams)
-    .map((s) => s.text.slice(0, SAMPLE_TEXT_LEN))
+    .map((s) => s.text.slice(0, MAX_SAMPLE_TEXT))
     .join("\n---\n")
   const notads = pickSamples(samples, "notad", targetGrams)
-    .map((s) => s.text.slice(0, SAMPLE_TEXT_LEN))
+    .map((s) => s.text.slice(0, MAX_SAMPLE_TEXT))
     .join("\n---\n")
   return `\n\n参考示例(照此标准判定):
 软广示例:

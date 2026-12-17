@@ -1,6 +1,6 @@
 import { useState } from "react"
 
-import { exportBackupText, importBackupText } from "~src/backup"
+import { exportBackupText } from "~src/backup"
 import { PAGE_LABELS } from "~src/health"
 import {
   useAdJudgments,
@@ -14,6 +14,7 @@ import {
 import { CATEGORIES } from "~src/rules"
 import type { Sample } from "~src/samples"
 import type { Config } from "~src/storage"
+import { remoteImportBackup } from "~src/sync-client"
 
 export function CategorySection({
   config,
@@ -142,6 +143,11 @@ export function PatternsSection() {
           添加
         </button>
       </div>
+      {patterns.error && (
+        <div style={{ color: "#f53f3f", fontSize: 11, marginBottom: 4 }}>
+          {patterns.error}
+        </div>
+      )}
       {patterns.list.length === 0 ? (
         <div style={{ color: "#8590a6", fontSize: 11 }}>
           空。命中任一关键词才送 LLM。
@@ -585,6 +591,11 @@ export function SamplesSection() {
           回答卡可点"软广/非软广"按钮直接标注。样本注入 LLM prompt
           提准度;增删样本会清空旧判定缓存。
         </div>
+        {samples.error && (
+          <div style={{ color: "#f53f3f", fontSize: 11, marginTop: 2 }}>
+            {samples.error}
+          </div>
+        )}
       </div>
       {samples.list.length > 0 && (
         <div style={{ maxHeight: 160, overflowY: "auto", marginBottom: 12 }}>
@@ -663,7 +674,7 @@ export function BackupSection() {
     }
     setBusy(true)
     try {
-      const data = await importBackupText(await file.text())
+      const data = await remoteImportBackup(await file.text())
       setMessage(
         `导入成功:黑名单 ${data.blockedAuthors.length},样本 ${data.samples.length},关键词 ${data.patterns.length}`
       )

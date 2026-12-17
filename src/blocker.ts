@@ -12,13 +12,7 @@ import {
   removeFlagButtons,
   type SampleInput
 } from "~src/author-block"
-import {
-  addBlocked,
-  loadBlocklist,
-  toIdSet,
-  toSigSet,
-  type BlockedAuthor
-} from "~src/blocklist"
+import { loadBlocklist, toIdSet, toSigKeySet } from "~src/blocklist"
 import { getFullText, getSignature, getTextSignature } from "~src/content-sig"
 import {
   collectRuleHealth,
@@ -40,18 +34,23 @@ import {
   unhideAll
 } from "~src/hide"
 import {
-  addWhitelist,
   JUDGMENT_MODEL,
   loadJudgments,
-  loadWhitelist,
-  removeWhitelist,
   replaceJudgments,
   saveJudgment,
   type Judgment
 } from "~src/judgments"
 import { RULES, type Category } from "~src/rules"
-import { addSample } from "~src/samples"
+import { sigKey } from "~src/sig-key"
 import { loadConfig, loadPatterns, type Config } from "~src/storage"
+import {
+  remoteAddBlocked,
+  remoteAddSample,
+  remoteAddWhitelist,
+  remoteRemoveWhitelist
+} from "~src/sync-client"
+import { isDataChange } from "~src/sync-keys"
+import { loadWhitelist } from "~src/whitelist"
 
 type Action = "hide" | "flag" | "pass"
 
@@ -111,11 +110,14 @@ let patterns: string[] = []
 let rules: ReadonlyArray<(typeof RULES)[number]> = []
 const pendingSigs = new Set<string>()
 
-function onBlock(author: BlockedAuthor, btn: HTMLButtonElement): void {
-  void addBlocked(author)
+function onBlock(
+  author: { id: string; name: string; sig?: string },
+  btn: HTMLButtonElement
+): void {
+  void remoteAddBlocked(author)
     .then((list) => {
       idSet = toIdSet(list)
-      sigSet = toSigSet(list)
+      sigSet = toSigKeySet(list)
       applyBlocklist(document, idSet, sigSet)
     })
     .catch(() => flashBtnError(btn))
@@ -171,13 +173,17 @@ function onFlagNormal(
 ): void {
   unhideAi(card)
   removeFlagButtons(card)
-  void addWhitelist(sig).catch(() => flashBtnError(btn))
+  void remoteAddWhitelist(sig)
+    .then((list) => {
+      whitelistSet = new Set(list)
+    })
+    .catch(() => flashBtnError(btn))
 }
 
 function onSample(s: SampleInput, btn: HTMLButtonElement): void {
   const sig = s.sig || getTextSignature(s.text)
   // 样本变更清旧缓存后,把当前标注直接落成判定/白名单,立刻生效
-  void addSample(s.text, s.label)
+  void remoteAddSample(s.text, s.label)
     .then(() => {
       if (s.label === "ad") {
         return Promise.all([
@@ -190,7 +196,7 @@ function onSample(s: SampleInput, btn: HTMLButtonElement): void {
             model: JUDGMENT_MODEL,
             ts: Date.now()
           }),
-          removeWhitelist(sig)
+          remoteRemoveWhitelist(sig)
         ]).then(([map, list]) => {
           judgmentMap = map
           whitelistSet = new Set(list)
@@ -199,7 +205,7 @@ function onSample(s: SampleInput, btn: HTMLButtonElement): void {
         })
       }
       return replaceJudgments()
-        .then(() => addWhitelist(sig))
+        .then(() => remoteAddWhitelist(sig))
         .then((list) => {
           whitelistSet = new Set(list)
           applyAiNormal(sig)
@@ -247,7 +253,7 @@ function applyAiCards(root: ParentNode): void {
   for (const { card, authorId, name, title } of findAuthorCards(root)) {
     const sig = getSignature(card)
     if (sig === "") continue
-    if (whitelistSet.has(sig)) {
+    if (whitelistSet.has(sigKey(sig))) {
       unhideAi(card)
       removeFlagButtons(card)
       continue
@@ -290,7 +296,7 @@ function applyAiAction(sig: string, action: Action): void {
   for (const { card } of findAuthorCards(document)) {
     if (getSignature(card) !== sig) continue
     // 白名单优先级高于在途 LLM 返回,防点击"非软广"后被旧请求重新藏掉
-    if (whitelistSet.has(sig)) {
+    if (whitelistSet.has(sigKey(sig))) {
       unhideAi(card)
       removeFlagButtons(card)
       continue
@@ -328,8 +334,7 @@ function requestJudge(
     .then((resp) => {
       pendingSigs.delete(sig)
       const r = resp as
-        | { action: Action; judgment: Judgment | null }
-        | undefined
+        { action: Action; judgment: Judgment | null } | undefined
       if (!r || typeof r.action !== "string") return
       if (r.judgment) {
         judgmentMap[sig] = r.judgment
@@ -350,7 +355,7 @@ function applyCommentAiCards(root: ParentNode): void {
   for (const { item, authorId, name, text } of findCommentCards(root)) {
     const sig = getTextSignature(text)
     if (sig === "") continue
-    if (whitelistSet.has(sig)) {
+    if (whitelistSet.has(sigKey(sig))) {
       unhideAi(item)
       continue
     }
@@ -380,7 +385,7 @@ function applyCommentAiCards(root: ParentNode): void {
 }
 
 function applyCommentAiAction(sig: string, action: Action): void {
-  if (whitelistSet.has(sig)) {
+  if (whitelistSet.has(sigKey(sig))) {
     for (const { item, text } of findCommentCards(document)) {
       if (getTextSignature(text) === sig) unhideAi(item)
     }
@@ -472,6 +477,55 @@ export function start(): void {
       }
     }
   )
+  // 先挂监听再加载:避免初始化窗口内到达的跨设备同步更新被漏掉
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (isDataChange(changes, area)) {
+      void Promise.all([loadBlocklist(), loadWhitelist(), loadPatterns()]).then(
+        ([blocked, wl, pats]) => {
+          idSet = toIdSet(blocked)
+          sigSet = toSigKeySet(blocked)
+          whitelistSet = new Set(wl)
+          patterns = pats
+          applyBlocklist(document, idSet, sigSet)
+          applyAiCards(document)
+          applyCommentAiCards(document)
+        }
+      )
+    }
+    if (changes.aiJudgments) {
+      const next = changes.aiJudgments.newValue
+      if (
+        !next ||
+        (typeof next === "object" && Object.keys(next).length === 0)
+      ) {
+        // 缓存被清空(换样本等):摘掉旧 AI 隐藏/橙框,按新状态重扫
+        clearAiMarks(document)
+        removeFlagButtons(document)
+      }
+    }
+    if (changes.config) {
+      // 分类开关变了:摘全部规则隐藏 attr,按新配置全量重扫。
+      // 布局修复先复原;重扫后 sidebar 类仍开则重新标。
+      void loadConfig().then((cfg) => {
+        rules = activeRules(cfg)
+        restoreLayouts(document)
+        unhideAll(document)
+        applyTo(document, rules)
+      })
+    }
+    if (changes.config || changes.aiJudgments || isDataChange(changes, area)) {
+      const wasAiEnabled = aiEnable
+      void loadAiState().then(() => {
+        if (wasAiEnabled && !aiEnable) {
+          // 关 AI:摘橙框/已藏 + flag 按钮,不碰规则和黑名单的隐藏
+          clearAiMarks(document)
+          removeFlagButtons(document)
+        }
+        applyAiCards(document)
+        applyCommentAiCards(document)
+      })
+    }
+  })
   void Promise.all([
     loadConfig(),
     loadBlocklist(),
@@ -481,7 +535,7 @@ export function start(): void {
   ]).then(([config, blocked, map, wl, pats]) => {
     rules = activeRules(config)
     idSet = toIdSet(blocked)
-    sigSet = toSigSet(blocked)
+    sigSet = toSigKeySet(blocked)
     judgmentMap = map
     whitelistSet = new Set(wl)
     authorAdSet = buildAuthorAdSet(map)
@@ -496,52 +550,7 @@ export function start(): void {
     injectBlockButtons(document, onBlock)
     injectSampleButtons(document, onSample)
     injectFlagButtons(document, onFlagHide, onFlagNormal)
-    chrome.storage.onChanged.addListener((changes) => {
-      if (changes.blockedAuthors) {
-        const list = (changes.blockedAuthors.newValue as BlockedAuthor[]) ?? []
-        idSet = toIdSet(list)
-        sigSet = toSigSet(list)
-        applyBlocklist(document, idSet, sigSet)
-      }
-      if (changes.aiJudgments) {
-        const next = changes.aiJudgments.newValue
-        if (
-          !next ||
-          (typeof next === "object" && Object.keys(next).length === 0)
-        ) {
-          // 缓存被清空(换样本等):摘掉旧 AI 隐藏/橙框,按新状态重扫
-          clearAiMarks(document)
-          removeFlagButtons(document)
-        }
-      }
-      if (changes.config) {
-        // 分类开关变了:摘全部规则隐藏 attr,按新配置全量重扫。
-        // 布局修复先复原;重扫后 sidebar 类仍开则重新标。
-        void loadConfig().then((cfg) => {
-          rules = activeRules(cfg)
-          restoreLayouts(document)
-          unhideAll(document)
-          applyTo(document, rules)
-        })
-      }
-      if (
-        changes.config ||
-        changes.aiJudgments ||
-        changes.aiWhitelist ||
-        changes.aiPatterns
-      ) {
-        const wasAiEnabled = aiEnable
-        void loadAiState().then(() => {
-          if (wasAiEnabled && !aiEnable) {
-            // 关 AI:摘橙框/已藏 + flag 按钮,不碰规则和黑名单的隐藏
-            clearAiMarks(document)
-            removeFlagButtons(document)
-          }
-          applyAiCards(document)
-          applyCommentAiCards(document)
-        })
-      }
-    })
+    void chrome.runtime.sendMessage({ type: "ensureSync" }).catch(() => {})
     const observer = new MutationObserver((muts) => onMutations(muts, rules))
     observer.observe(document.body, {
       childList: true,
