@@ -89,6 +89,74 @@ describe("restoreLayouts", () => {
   })
 })
 
+const LAYOUT_MAIN_ATTR = "data-zhihu-blocker-layout-main"
+
+function buildFlexHome(): {
+  container: HTMLElement
+  main: HTMLElement
+  sidebar: HTMLElement
+} {
+  document.body.innerHTML = ""
+  const container = document.createElement("div")
+  container.style.display = "flex"
+  const main = document.createElement("div")
+  main.className = "Topstory-mainColumn"
+  const sidebar = document.createElement("aside")
+  sidebar.setAttribute("data-za-detail-view-path-module", "RightSideBar")
+  container.append(main, sidebar)
+  document.body.append(container)
+  return { container, main, sidebar }
+}
+
+describe("fixSidebarLayout 新版 flex 布局", () => {
+  it("整列侧栏藏掉:容器打标 + 主列占满", () => {
+    const { container, main, sidebar } = buildFlexHome()
+    hide(sidebar)
+    fixSidebarLayout(sidebar)
+    expect(container.getAttribute(LAYOUT_FIX_ATTR)).toBe("flex")
+    expect(main.hasAttribute(LAYOUT_MAIN_ATTR)).toBe(true)
+  })
+
+  it("问题页主列包一层 wrapper:标在 flex 兄弟 wrapper 上", () => {
+    document.body.innerHTML = ""
+    const container = document.createElement("div")
+    container.style.display = "flex"
+    const wrapper = document.createElement("div")
+    const main = document.createElement("div")
+    main.className = "Question-mainColumn"
+    wrapper.append(main)
+    const sidebar = document.createElement("aside")
+    sidebar.className = "Question-sideColumn"
+    container.append(wrapper, sidebar)
+    document.body.append(container)
+    hide(sidebar)
+    fixSidebarLayout(sidebar)
+    expect(container.getAttribute(LAYOUT_FIX_ATTR)).toBe("flex")
+    expect(wrapper.hasAttribute(LAYOUT_MAIN_ATTR)).toBe(true)
+    expect(main.hasAttribute(LAYOUT_MAIN_ATTR)).toBe(false)
+  })
+
+  it("只藏侧栏里某张卡:侧栏列还在,不动布局", () => {
+    const { container, main, sidebar } = buildFlexHome()
+    const card = document.createElement("div")
+    card.className = "Card"
+    sidebar.append(card)
+    hide(card)
+    fixSidebarLayout(card)
+    expect(container.hasAttribute(LAYOUT_FIX_ATTR)).toBe(false)
+    expect(main.hasAttribute(LAYOUT_MAIN_ATTR)).toBe(false)
+  })
+
+  it("restoreLayouts 同时摘容器标与主列标", () => {
+    const { container, main, sidebar } = buildFlexHome()
+    hide(sidebar)
+    fixSidebarLayout(sidebar)
+    restoreLayouts(document)
+    expect(container.hasAttribute(LAYOUT_FIX_ATTR)).toBe(false)
+    expect(main.hasAttribute(LAYOUT_MAIN_ATTR)).toBe(false)
+  })
+})
+
 describe("attr 操作", () => {
   it("hide/unhideAll:只动 HIDDEN_ATTR", () => {
     const a = document.createElement("div")

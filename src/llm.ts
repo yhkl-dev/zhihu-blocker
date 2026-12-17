@@ -1,38 +1,83 @@
 // DeepSeek 调用纯函数。OpenAI 兼容。
 // 仅 background service worker 调用:避免 content script 跨域 + key 暴露页面上下文。
-import type { Judgment } from "~src/judgments"
+import { JUDGMENT_MODEL, type Judgment } from "~src/judgments"
 import type { Sample } from "~src/samples"
 
 const ENDPOINT = "https://api.deepseek.com/chat/completions"
-const MODEL = "deepseek-chat"
-const MAX_INPUT = 2000
-const SAMPLE_TEXT_LEN = 300
-const SAMPLE_PER_LABEL = 5
+const MODELS_ENDPOINT = "https://api.deepseek.com/models"
+const MAX_INPUT = 4000
+const SAMPLE_TEXT_LEN = 600
+const SAMPLE_PER_LABEL = 8
 const TIMEOUT_MS = 10000
 
-const BASE_SYSTEM = `你判定知乎回答是否软广。软广=伪装成经验/科普,实为推广产品/服务/引流。
-看:植入产品名、留联系方式(微信/公众号/QQ)、诱导私聊/点击、夸张营销话术。
-输出严格 JSON:{"isAd":boolean,"confidence":0-1浮点,"reason":"一句话理由"}。
+const BASE_SYSTEM = `你是知乎软广识别器。软广=伪装成经验分享/科普/测评，实际目的是推广产品、服务、课程、账号或导流。
+判断标准:
+- 软广特征: 植入产品/品牌/店铺/课程; 留微信/公众号/QQ/手机号/二维码/外链; 诱导私聊/进群/点击/领资料/购买; 夸张收益或效果; 编造亲身经历做转化。
+- 非软广: 正常经验分享、真实测评、行业讨论、吐槽提问、新闻科普; 提到品牌/产品不等于软广,必须存在推广意图或导流/转化信号。
+- 边界模糊时降低 confidence,不要硬判。
+输出严格 JSON(不要额外文字):
+{"isAd":boolean,"confidence":0-1浮点,"category":"soft_ad|normal|uncertain","signals":{"product":boolean,"contact":boolean,"cta":boolean,"exaggeration":boolean,"disguised_story":boolean},"evidence":"引用原文关键句","reason":"一句话中文理由"}
 confidence=判定把握程度,非广告嫌疑程度。正常经验分享→isAd=false,confidence高。`
 
-function fewShotBlock(samples: Sample[]): string {
-  if (samples.length === 0) return ""
-  const ads = samples
-    .filter((s) => s.label === "ad")
+function charGrams(text: string): Set<string> {
+  const clean = text.replace(/\s+/g, "")
+  const grams = new Set<string>()
+  for (let i = 0; i < clean.length - 1 && grams.size < 2000; i++) {
+    grams.add(clean.slice(i, i + 2))
+  }
+  return grams
+}
+
+function overlap(a: Set<string>, b: Set<string>): number {
+  if (a.size === 0 || b.size === 0) return 0
+  let hit = 0
+  for (const g of a) if (b.has(g)) hit++
+  return hit / (a.size + b.size - hit)
+}
+
+function pickSamples(
+  samples: Sample[],
+  label: Sample["label"],
+  targetGrams: Set<string>
+): Sample[] {
+  return samples
+    .filter((s) => s.label === label)
+    .sort((a, b) => {
+      const diff =
+        overlap(charGrams(b.text.slice(0, 1200)), targetGrams) -
+        overlap(charGrams(a.text.slice(0, 1200)), targetGrams)
+      return diff !== 0 ? diff : b.ts - a.ts
+    })
     .slice(0, SAMPLE_PER_LABEL)
+}
+
+function fewShotBlock(samples: Sample[], targetText: string): string {
+  if (samples.length === 0) return ""
+  const targetGrams = charGrams(targetText.slice(0, 1200))
+  const ads = pickSamples(samples, "ad", targetGrams)
     .map((s) => s.text.slice(0, SAMPLE_TEXT_LEN))
     .join("\n---\n")
-  const notads = samples
-    .filter((s) => s.label === "notad")
-    .slice(0, SAMPLE_PER_LABEL)
+  const notads = pickSamples(samples, "notad", targetGrams)
     .map((s) => s.text.slice(0, SAMPLE_TEXT_LEN))
     .join("\n---\n")
   return `\n\n参考示例(照此标准判定):
-软举示例:
+软广示例:
 ${ads || "无"}
 
-非软举示例:
+非软广示例:
 ${notads || "无"}`
+}
+
+function clipText(text: string): string {
+  if (text.length <= MAX_INPUT) return text
+  const headLen = Math.floor(MAX_INPUT * 0.65)
+  return `${text.slice(0, headLen)}\n...[中略]...\n${text.slice(-(MAX_INPUT - headLen))}`
+}
+
+export interface JudgeContext {
+  title?: string
+  /** 本地初筛命中的信号名,提示 LLM 重点核对 */
+  signals?: string[]
 }
 
 interface LlmResponse {
@@ -47,14 +92,32 @@ export async function judgeAd(
   text: string,
   authorName: string,
   apiKey: string,
-  samples: Sample[]
+  samples: Sample[],
+  context: JudgeContext = {}
 ): Promise<Judgment> {
   const ts = Date.now()
   if (!apiKey) {
-    return { sig, authorId, isAd: false, confidence: 0, reason: "no api key", ts }
+    return {
+      sig,
+      authorId,
+      isAd: false,
+      confidence: 0,
+      reason: "no api key",
+      model: JUDGMENT_MODEL,
+      ts
+    }
   }
-  const system = BASE_SYSTEM + fewShotBlock(samples)
-  const user = `作者:${authorName || "未知"}\n回答:\n${text.slice(0, MAX_INPUT)}`
+  const system = BASE_SYSTEM + fewShotBlock(samples, text)
+  const lines = [
+    context.title ? `问题:${context.title.slice(0, 200)}` : "",
+    `作者:${authorName || "未知"}`,
+    context.signals && context.signals.length > 0
+      ? `本地初筛信号:${context.signals.slice(0, 12).join("、")}`
+      : "",
+    "回答:",
+    clipText(text)
+  ].filter((line) => line !== "")
+  const user = lines.join("\n")
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), TIMEOUT_MS)
   try {
@@ -65,7 +128,7 @@ export async function judgeAd(
         "Content-Type": "application/json"
       },
       body: JSON.stringify({
-        model: MODEL,
+        model: JUDGMENT_MODEL,
         messages: [
           { role: "system", content: system },
           { role: "user", content: user }
@@ -77,19 +140,32 @@ export async function judgeAd(
       signal: controller.signal
     })
     if (!res.ok) {
-      return { sig, authorId, isAd: false, confidence: 0, reason: `http ${res.status}`, ts }
+      return {
+        sig,
+        authorId,
+        isAd: false,
+        confidence: 0,
+        reason: `http ${res.status}`,
+        model: JUDGMENT_MODEL,
+        ts
+      }
     }
     const data = (await res.json()) as {
       choices?: { message?: { content?: string } }[]
     }
     const raw = data.choices?.[0]?.message?.content ?? "{}"
-    const parsed = JSON.parse(raw) as LlmResponse
+    const parsedRaw: unknown = JSON.parse(raw)
+    if (typeof parsedRaw !== "object" || parsedRaw === null) {
+      throw new Error("bad response")
+    }
+    const parsed = parsedRaw as Partial<LlmResponse>
     return {
       sig,
       authorId,
       isAd: parsed.isAd === true,
       confidence: clamp(parsed.confidence),
-      reason: parsed.reason ?? "",
+      reason: typeof parsed.reason === "string" ? parsed.reason : "",
+      model: JUDGMENT_MODEL,
       ts
     }
   } catch (e) {
@@ -99,7 +175,43 @@ export async function judgeAd(
       isAd: false,
       confidence: 0,
       reason: e instanceof Error ? e.message : "fetch error",
+      model: JUDGMENT_MODEL,
       ts
+    }
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+export interface KeyTestResult {
+  ok: boolean
+  message: string
+}
+
+// 用 /models 验证 key 有效性,不产生生成 token 费用
+export async function testApiKey(apiKey: string): Promise<KeyTestResult> {
+  const key = apiKey.trim()
+  if (!key) return { ok: false, message: "请先填写 API key" }
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS)
+  try {
+    const res = await fetch(MODELS_ENDPOINT, {
+      method: "GET",
+      headers: { Authorization: `Bearer ${key}` },
+      signal: controller.signal
+    })
+    if (res.ok) return { ok: true, message: "Key 可用" }
+    if (res.status === 401 || res.status === 403) {
+      return { ok: false, message: `认证失败(http ${res.status})` }
+    }
+    return { ok: false, message: `请求失败(http ${res.status})` }
+  } catch (e) {
+    if (e instanceof Error && e.name === "AbortError") {
+      return { ok: false, message: "请求超时" }
+    }
+    return {
+      ok: false,
+      message: `网络错误:${e instanceof Error ? e.message : "未知"}`
     }
   } finally {
     clearTimeout(timer)

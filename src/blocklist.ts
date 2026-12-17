@@ -24,15 +24,15 @@ function isBlockedAuthor(v: unknown): v is BlockedAuthor {
   )
 }
 
-function sanitize(raw: unknown): BlockedAuthor[] {
+export function sanitizeBlocklist(raw: unknown): BlockedAuthor[] {
   return Array.isArray(raw) ? raw.filter(isBlockedAuthor) : []
 }
 
 export async function loadBlocklist(): Promise<BlockedAuthor[]> {
   const localResult = await chrome.storage.local.get(KEY)
-  const list = sanitize(localResult[KEY])
+  const list = sanitizeBlocklist(localResult[KEY])
   const syncResult = await chrome.storage.sync.get(KEY)
-  const legacy = sanitize(syncResult[KEY])
+  const legacy = sanitizeBlocklist(syncResult[KEY])
   if (legacy.length > 0) {
     // 旧版 sync 数据:local 为空则迁移过去;无论是否迁移都清 sync 残留,
     // 别让 legacy 永久占 sync 配额,也防清空 local 后"复活"
@@ -69,6 +69,12 @@ export async function removeBlocked(id: string): Promise<BlockedAuthor[]> {
 
 export async function clearBlocklist(): Promise<void> {
   await chrome.storage.local.set({ [KEY]: [] })
+}
+
+export async function saveBlocklist(list: BlockedAuthor[]): Promise<void> {
+  await chrome.storage.local.set({
+    [KEY]: sanitizeBlocklist(list).slice(-MAX_BLOCKED)
+  })
 }
 
 export function toIdSet(list: BlockedAuthor[]): Set<string> {

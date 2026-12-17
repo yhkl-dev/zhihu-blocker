@@ -7,7 +7,7 @@ import {
   saveJudgment,
   type Judgment
 } from "~src/judgments"
-import { judgeAd } from "~src/llm"
+import { judgeAd, testApiKey } from "~src/llm"
 import { loadSamples } from "~src/samples"
 import { loadApiKey, loadConfig } from "~src/storage"
 
@@ -19,6 +19,8 @@ interface JudgeMessage {
   authorId: string
   text: string
   authorName: string
+  title?: string
+  signals?: string[]
 }
 
 interface JudgeResponse {
@@ -79,6 +81,11 @@ function incCallCount(): void {
   void chrome.storage.session.set({ [SESSION_KEY]: callCount })
 }
 
+interface TestKeyMessage {
+  type: "testApiKey"
+  apiKey: string
+}
+
 // 外部消息走边界:逐字段校验,不裸转
 function isJudgeMessage(m: unknown): m is JudgeMessage {
   if (typeof m !== "object" || m === null) return false
@@ -88,11 +95,21 @@ function isJudgeMessage(m: unknown): m is JudgeMessage {
     typeof o.sig === "string" &&
     typeof o.authorId === "string" &&
     typeof o.text === "string" &&
-    typeof o.authorName === "string"
+    typeof o.authorName === "string" &&
+    (o.title === undefined || typeof o.title === "string") &&
+    (o.signals === undefined ||
+      (Array.isArray(o.signals) &&
+        o.signals.every((s) => typeof s === "string")))
   )
 }
 
-async function refreshState(): Promise<void> {
+function isTestKeyMessage(m: unknown): m is TestKeyMessage {
+  if (typeof m !== "object" || m === null) return false
+  const o = m as Record<string, unknown>
+  return o.type === "testApiKey" && typeof o.apiKey === "string"
+}
+
+async function loadState(): Promise<void> {
   const [map, wl, cfg, key] = await Promise.all([
     loadJudgments(),
     loadWhitelist(),
@@ -105,12 +122,28 @@ async function refreshState(): Promise<void> {
   confidenceThreshold = cfg.aiConfidence
   maxCalls = cfg.aiMaxCallsPerSession
   hasKey = key !== ""
-  await Promise.all([restoreCallCount(), restoreLastError()])
 }
 
-void refreshState()
-chrome.storage.onChanged.addListener(() => {
-  void refreshState()
+// SW 冷启动先等初始状态就绪,否则首条 judge 消息读到默认 aiEnable=false/hasKey=false 直接放行
+const stateReady = Promise.all([
+  loadState(),
+  restoreCallCount(),
+  restoreLastError()
+])
+
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area !== "local" && area !== "sync") return
+  // 样本变更的缓存清理由写入方(popup/内容反馈)负责,
+  // 反馈按钮可先清缓存再写新判定,避免后台异步清掉刚写入的反馈
+  // callCount/lastError 自己管,别让无关 storage 变更覆盖内存态
+  if (
+    changes.config ||
+    changes.deepseekApiKey ||
+    changes.aiJudgments ||
+    changes.aiWhitelist
+  ) {
+    void loadState()
+  }
 })
 
 function actionFor(j: Judgment): Action {
@@ -119,6 +152,7 @@ function actionFor(j: Judgment): Action {
 }
 
 async function handleJudge(m: JudgeMessage): Promise<JudgeResponse> {
+  await stateReady
   if (whitelistSet.has(m.sig)) {
     return { judgment: null, action: "pass", reason: "whitelisted" }
   }
@@ -145,14 +179,15 @@ async function handleJudge(m: JudgeMessage): Promise<JudgeResponse> {
       m.text,
       m.authorName,
       key,
-      samples
+      samples,
+      { title: m.title, signals: m.signals }
     )
-    // 置信 0 且非软广 = 调用失败(HTTP 错/解析错/网络),"no api key" 走 stats 未填提示
-    if (!j.isAd && j.confidence === 0 && j.reason !== "no api key") {
-      recordAiError(j.reason)
-    } else {
-      clearAiError()
+    // 置信 0 且非软广 = 调用失败(HTTP 错/解析错/网络),失败不落缓存,下轮可重试
+    if (!j.isAd && j.confidence === 0) {
+      if (j.reason !== "no api key") recordAiError(j.reason)
+      return { judgment: null, action: "pass", reason: "error" }
     }
+    clearAiError()
     judgmentMap = await saveJudgment(j)
     return { judgment: j, action: actionFor(j), reason: "fresh" }
   })().finally(() => {
@@ -167,8 +202,13 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     void handleJudge(msg).then(sendResponse)
     return true // 保持 channel 等异步响应
   }
+  if (isTestKeyMessage(msg)) {
+    void testApiKey(msg.apiKey).then(sendResponse)
+    return true
+  }
   if (msg?.type === "stats") {
     void (async (): Promise<void> => {
+      await stateReady
       const resp: StatsResponse = {
         callCount,
         maxCalls,

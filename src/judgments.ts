@@ -1,6 +1,10 @@
-// AI 判定缓存 + 误判白名单。签名→判定,内容不变判定不变,无 TTL。
+// AI 判定缓存 + 误判白名单。签名→判定,内容不变判定不变。
+// 缓存 30 天过期 + 记模型名:换模型/老缓存自动失效。
 // chrome.storage.local(不跨设备同步;判定量大,不放 sync)。
 // 不可变读写,遵循 blocklist.ts 模式。
+
+export const JUDGMENT_MODEL = "deepseek-chat"
+export const CACHE_TTL_MS = 30 * 24 * 60 * 60 * 1000
 
 export interface Judgment {
   /** 复用 content-sig 签名(前 256 字去空白) */
@@ -11,6 +15,8 @@ export interface Judgment {
   /** 0..1 */
   confidence: number
   reason: string
+  /** 生成该判定的模型,模型升级后旧缓存自动失效 */
+  model?: string
   ts: number
 }
 
@@ -30,9 +36,14 @@ function isJudgment(v: unknown): v is Judgment {
     typeof o.confidence === "number" &&
     Number.isFinite(o.confidence) &&
     typeof o.reason === "string" &&
+    (o.model === undefined || o.model === JUDGMENT_MODEL) &&
     typeof o.ts === "number" &&
     Number.isFinite(o.ts)
   )
+}
+
+function isFresh(j: Judgment): boolean {
+  return Date.now() - j.ts <= CACHE_TTL_MS
 }
 
 export async function loadJudgments(): Promise<Record<string, Judgment>> {
@@ -41,7 +52,7 @@ export async function loadJudgments(): Promise<Record<string, Judgment>> {
   if (typeof raw !== "object" || raw === null) return {}
   const out: Record<string, Judgment> = {}
   for (const [k, v] of Object.entries(raw)) {
-    if (isJudgment(v)) out[k] = v
+    if (isJudgment(v) && isFresh(v)) out[k] = v
   }
   return out
 }
@@ -68,18 +79,56 @@ async function doSave(j: Judgment): Promise<Record<string, Judgment>> {
   return next
 }
 
-export async function loadWhitelist(): Promise<string[]> {
-  const result = await chrome.storage.local.get(WHITELIST_KEY)
-  const raw: unknown = result[WHITELIST_KEY]
+export function clearJudgments(): Promise<void> {
+  const p = saveQueue.then(async () => {
+    await chrome.storage.local.set({ [KEY]: {} })
+  })
+  saveQueue = p.catch(() => {})
+  return p
+}
+
+// 样本反馈用:单次写入清空旧缓存并保留这条判定,避免先写 {} 再写回
+export function replaceJudgments(
+  judgment?: Judgment
+): Promise<Record<string, Judgment>> {
+  const p = saveQueue.then(async () => {
+    const next: Record<string, Judgment> = judgment
+      ? { [judgment.sig]: judgment }
+      : {}
+    await chrome.storage.local.set({ [KEY]: next })
+    return next
+  })
+  saveQueue = p.catch(() => {})
+  return p
+}
+
+export function sanitizeWhitelist(raw: unknown): string[] {
   return Array.isArray(raw)
     ? raw.filter((x): x is string => typeof x === "string")
     : []
 }
 
+export async function loadWhitelist(): Promise<string[]> {
+  const result = await chrome.storage.local.get(WHITELIST_KEY)
+  return sanitizeWhitelist(result[WHITELIST_KEY])
+}
+
+export async function saveWhitelist(list: string[]): Promise<string[]> {
+  const next = Array.from(new Set(sanitizeWhitelist(list))).slice(
+    -WHITELIST_MAX
+  )
+  await chrome.storage.local.set({ [WHITELIST_KEY]: next })
+  return next
+}
+
 export async function addWhitelist(sig: string): Promise<string[]> {
   const list = await loadWhitelist()
   if (list.includes(sig)) return list
-  const next = [...list, sig].slice(-WHITELIST_MAX)
-  await chrome.storage.local.set({ [WHITELIST_KEY]: next })
-  return next
+  return saveWhitelist([...list, sig])
+}
+
+export async function removeWhitelist(sig: string): Promise<string[]> {
+  const list = await loadWhitelist()
+  if (!list.includes(sig)) return list
+  return saveWhitelist(list.filter((x) => x !== sig))
 }

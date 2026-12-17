@@ -47,8 +47,21 @@ export const RULES: ReadonlyArray<Rule> = [
     label: "信息流广告卡片"
   },
   {
+    // 2026 新版 feed:广告卡无"广告/推广"文本,靠 class 区分
+    id: "feed-ad-card",
+    selector: ".TopstoryItem--advertCard, .Pc-feedAd-container",
+    category: "feed-ads",
+    label: "信息流推广卡片(新版)"
+  },
+  {
+    id: "feed-top-banner",
+    selector: ".Pc-Business-Card-PcTopFeedBanner",
+    category: "feed-ads",
+    label: "信息流顶部推广横幅"
+  },
+  {
     id: "question-sidebar",
-    selector: ".QuestionSideColumn",
+    selector: ".Question-sideColumn, .QuestionSideColumn",
     category: "sidebar",
     label: "问题页右侧栏"
   },
@@ -60,7 +73,9 @@ export const RULES: ReadonlyArray<Rule> = [
   },
   {
     id: "creator-center",
-    selector: ".GlobalSideBar .Card, .AppHeaderUserMenu",
+    // .GlobalSideBar/.AppHeaderUserMenu 为旧版选择器,保留兼容 A/B
+    selector:
+      '.Card.CreatorEntrance, .GlobalSideBar .Card, .AppHeader a[href*="/creator"]',
     text: "创作中心",
     category: "ads",
     label: "创作中心入口"
@@ -74,21 +89,24 @@ export const RULES: ReadonlyArray<Rule> = [
   {
     // 文本子串匹配类规则一律框定侧栏容器,裸 .Card 会误伤正文卡
     id: "salt-author",
-    selector: ".GlobalSideBar .Card",
+    selector:
+      '[data-za-detail-view-path-module="RightSideBar"] .Card, .GlobalSideBar .Card',
     text: "盐言作者平台",
     category: "sidebar",
     label: "盐言作者平台"
   },
   {
     id: "paid-consult",
-    selector: ".GlobalSideBar .Card",
+    selector:
+      '[data-za-detail-view-path-module="RightSideBar"] .Card, .GlobalSideBar .Card',
     text: "付费咨询",
     category: "sidebar",
     label: "付费咨询/知乎知学堂"
   },
   {
     id: "recommend-follow",
-    selector: ".GlobalSideBar .Card",
+    selector:
+      '[data-za-detail-view-path-module="RightSideBar"] .Card, .GlobalSideBar .Card',
     text: "推荐关注",
     category: "sidebar",
     label: "推荐关注"

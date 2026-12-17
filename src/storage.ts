@@ -5,6 +5,8 @@ const API_KEY_STORAGE = "deepseekApiKey"
 
 export type Config = Record<Category, boolean> & {
   aiEnable: boolean
+  /** 跳过本地初筛,所有回答/评论都送 LLM;更准但更费调用 */
+  aiScanAll: boolean
   /** AI 判定藏的置信阈值 0..1 */
   aiConfidence: number
   /** 单会话 LLM 调用上限,防成本爆炸 */
@@ -12,7 +14,7 @@ export type Config = Record<Category, boolean> & {
 }
 
 // 只收已知字段且类型合法,脏数据回落默认值
-function sanitizeConfig(raw: unknown): Partial<Config> {
+export function sanitizeConfig(raw: unknown): Partial<Config> {
   if (typeof raw !== "object" || raw === null) return {}
   const o = raw as Record<string, unknown>
   const out: Partial<Config> = {}
@@ -22,6 +24,7 @@ function sanitizeConfig(raw: unknown): Partial<Config> {
     }
   }
   if (typeof o.aiEnable === "boolean") out.aiEnable = o.aiEnable
+  if (typeof o.aiScanAll === "boolean") out.aiScanAll = o.aiScanAll
   if (typeof o.aiConfidence === "number" && Number.isFinite(o.aiConfidence)) {
     out.aiConfidence = Math.max(0, Math.min(1, o.aiConfidence))
   }
@@ -52,6 +55,7 @@ export function defaultConfig(): Config {
       {} as Record<Category, boolean>
     ),
     aiEnable: false,
+    aiScanAll: false,
     aiConfidence: 0.8,
     aiMaxCallsPerSession: 200
   }
@@ -70,12 +74,15 @@ export async function saveApiKey(key: string): Promise<void> {
 
 const PATTERNS_KEY = "aiPatterns"
 
-export async function loadPatterns(): Promise<string[]> {
-  const result = await chrome.storage.local.get(PATTERNS_KEY)
-  const raw: unknown = result[PATTERNS_KEY]
+export function sanitizePatterns(raw: unknown): string[] {
   return Array.isArray(raw)
     ? raw.filter((x): x is string => typeof x === "string")
     : []
+}
+
+export async function loadPatterns(): Promise<string[]> {
+  const result = await chrome.storage.local.get(PATTERNS_KEY)
+  return sanitizePatterns(result[PATTERNS_KEY])
 }
 
 export async function savePatterns(list: string[]): Promise<void> {

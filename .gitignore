@@ -8,6 +8,9 @@
 
 # testing
 /coverage
+/test-results/
+/playwright-report/
+/blob-report/
 
 # misc
 .DS_Store
@@ -21,6 +24,8 @@ yarn-error.log*
 
 # local env files
 .env*.local
+/.zhihu-state.json
+/zhihu-state.json
 
 out/
 build/

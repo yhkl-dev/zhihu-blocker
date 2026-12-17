@@ -24,4 +24,17 @@ describe("rules 完整性", () => {
       expect(tokens).not.toContain(".Popover")
     }
   })
+
+  it("覆盖 2026 新版知乎 DOM 锚点", () => {
+    const selectors = RULES.map((r) => r.selector).join(",")
+    for (const anchor of [
+      ".TopstoryItem--advertCard",
+      ".Pc-Business-Card-PcTopFeedBanner",
+      ".Question-sideColumn",
+      ".Card.CreatorEntrance",
+      '[data-za-detail-view-path-module="RightSideBar"] .Card'
+    ]) {
+      expect(selectors).toContain(anchor)
+    }
+  })
 })

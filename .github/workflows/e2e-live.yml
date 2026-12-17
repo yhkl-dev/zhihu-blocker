@@ -1,0 +1,43 @@
+# 真实知乎账号 live E2E:同仓库分支 PR + 每日定时 + 手动触发。
+# 使用 zhihu-live environment secret;fork PR 不传 secret,直接跳过 job。
+name: E2E Live
+
+on:
+  pull_request:
+  schedule:
+    - cron: "0 2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e-live
+  cancel-in-progress: false
+
+jobs:
+  e2e-live:
+    runs-on: ubuntu-latest
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+    environment: zhihu-live
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: pnpm/action-setup@v4
+      - run: pnpm install --frozen-lockfile
+      - name: Check live credentials
+        env:
+          ZHIHU_STORAGE_STATE_B64: ${{ secrets.ZHIHU_STORAGE_STATE_B64 }}
+        run: |
+          if [ -z "$ZHIHU_STORAGE_STATE_B64" ]; then
+            echo "::error::ZHIHU_STORAGE_STATE_B64 missing in zhihu-live environment"
+            exit 1
+          fi
+      - run: pnpm exec playwright install --with-deps chromium
+      - name: Run live E2E
+        env:
+          ZHIHU_STORAGE_STATE_B64: ${{ secrets.ZHIHU_STORAGE_STATE_B64 }}
+        run: pnpm test:e2e:live

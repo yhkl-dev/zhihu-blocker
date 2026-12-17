@@ -2,8 +2,12 @@ import { describe, expect, it } from "vitest"
 
 import {
   addWhitelist,
+  CACHE_TTL_MS,
+  clearJudgments,
+  JUDGMENT_MODEL,
   loadJudgments,
   loadWhitelist,
+  removeWhitelist,
   saveJudgment,
   type Judgment
 } from "../judgments"
@@ -14,7 +18,8 @@ const j = (sig: string, isAd: boolean, ts?: number): Judgment => ({
   isAd,
   confidence: 0.9,
   reason: "r",
-  ts: ts ?? Number(sig)
+  model: JUDGMENT_MODEL,
+  ts: ts ?? Date.now()
 })
 
 describe("judgments cache", () => {
@@ -32,13 +37,40 @@ describe("judgments cache", () => {
   })
 
   it("LRU 上限 1000 删最旧 ts", async () => {
+    const base = Date.now()
     for (let i = 0; i < 1005; i++) {
-      await saveJudgment(j(String(i), true, i))
+      await saveJudgment(j(String(i), true, base + i))
     }
     const map = await loadJudgments()
     expect(Object.keys(map)).toHaveLength(1000)
     expect(map["0"]).toBeUndefined()
     expect(map["1004"]).toBeDefined()
+  })
+
+  it("超过 TTL 的缓存读回时过滤", async () => {
+    await chrome.storage.local.set({
+      aiJudgments: {
+        fresh: j("fresh", true, Date.now() - 1000),
+        stale: j("stale", true, Date.now() - CACHE_TTL_MS - 1)
+      }
+    })
+    expect(Object.keys(await loadJudgments())).toEqual(["fresh"])
+  })
+
+  it("模型不匹配的缓存过滤", async () => {
+    await chrome.storage.local.set({
+      aiJudgments: {
+        current: j("current", true),
+        oldModel: { ...j("oldModel", true), model: "old-model" }
+      }
+    })
+    expect(Object.keys(await loadJudgments())).toEqual(["current"])
+  })
+
+  it("clearJudgments 清空缓存", async () => {
+    await saveJudgment(j("x", true))
+    await clearJudgments()
+    expect(await loadJudgments()).toEqual({})
   })
 
   it("whitelist add/load", async () => {
@@ -51,6 +83,13 @@ describe("judgments cache", () => {
     await addWhitelist("s1")
     await addWhitelist("s1")
     expect(await loadWhitelist()).toEqual(["s1"])
+  })
+
+  it("removeWhitelist 删除指定项", async () => {
+    await addWhitelist("s1")
+    await addWhitelist("s2")
+    expect(await removeWhitelist("s1")).toEqual(["s2"])
+    expect(await removeWhitelist("missing")).toEqual(["s2"])
   })
 
   it("whitelist 上限 500,新进旧出", async () => {
@@ -66,7 +105,7 @@ describe("judgments cache", () => {
   it("脏条目读回时过滤", async () => {
     await chrome.storage.local.set({
       aiJudgments: {
-        good: j("good", true, 1),
+        good: j("good", true),
         badTs: { ...j("badTs", true), ts: "now" },
         badConf: { ...j("badConf", true), confidence: "high" },
         badIsAd: { ...j("badIsAd", true), isAd: "yes" },
@@ -79,9 +118,10 @@ describe("judgments cache", () => {
   })
 
   it("并发 save 串行落库,不丢条目", async () => {
-    const p1 = saveJudgment(j("a", true, 1))
-    const p2 = saveJudgment(j("b", true, 2))
-    const p3 = saveJudgment(j("c", true, 3))
+    const now = Date.now()
+    const p1 = saveJudgment(j("a", true, now))
+    const p2 = saveJudgment(j("b", true, now + 1))
+    const p3 = saveJudgment(j("c", true, now + 2))
     await Promise.all([p1, p2, p3])
     const map = await loadJudgments()
     expect(map.a).toBeDefined()

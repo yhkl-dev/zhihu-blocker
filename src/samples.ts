@@ -25,10 +25,19 @@ function isSample(v: unknown): v is Sample {
   )
 }
 
+export function sanitizeSamples(raw: unknown): Sample[] {
+  return Array.isArray(raw) ? raw.filter(isSample) : []
+}
+
 export async function loadSamples(): Promise<Sample[]> {
   const result = await chrome.storage.local.get(KEY)
-  const raw: unknown = result[KEY]
-  return Array.isArray(raw) ? raw.filter(isSample) : []
+  return sanitizeSamples(result[KEY])
+}
+
+export async function saveSamples(list: Sample[]): Promise<void> {
+  await chrome.storage.local.set({
+    [KEY]: sanitizeSamples(list).slice(0, MAX)
+  })
 }
 
 export async function addSample(

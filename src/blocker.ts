@@ -1,4 +1,9 @@
-import { findAuthorCards } from "~src/author"
+import {
+  COMMENT_CONTENT_SELECTOR,
+  CONTENT_SELECTOR,
+  findAuthorCards,
+  findCommentCards
+} from "~src/author"
 import {
   applyBlocklist,
   injectBlockButtons,
@@ -14,8 +19,15 @@ import {
   toSigSet,
   type BlockedAuthor
 } from "~src/blocklist"
-import { getFullText, getSignature } from "~src/content-sig"
-import { isSuspicious, matchesAdCopy } from "~src/heuristic"
+import { getFullText, getSignature, getTextSignature } from "~src/content-sig"
+import {
+  collectRuleHealth,
+  detectPageKind,
+  type PageKind,
+  type RuleHealth,
+  type RuleHealthResponse
+} from "~src/health"
+import { scoreAdSignals } from "~src/heuristic"
 import {
   clearAiMarks,
   ensureStyle,
@@ -29,8 +41,11 @@ import {
 } from "~src/hide"
 import {
   addWhitelist,
+  JUDGMENT_MODEL,
   loadJudgments,
   loadWhitelist,
+  removeWhitelist,
+  replaceJudgments,
   saveJudgment,
   type Judgment
 } from "~src/judgments"
@@ -89,6 +104,7 @@ let judgmentMap: Record<string, Judgment> = {}
 let whitelistSet: Set<string> = new Set()
 let authorAdSet: Set<string> = new Set()
 let aiEnable = false
+let aiScanAll = false
 let confidenceThreshold = 0.8
 let patterns: string[] = []
 // 配置变更时更新,onMutations 闭包读它,避免用启动时快照
@@ -135,6 +151,7 @@ function onFlagHide(
     isAd: true,
     confidence: 1,
     reason: "用户确认",
+    model: JUDGMENT_MODEL,
     ts: Date.now()
   })
     .then((map) => {
@@ -158,7 +175,48 @@ function onFlagNormal(
 }
 
 function onSample(s: SampleInput, btn: HTMLButtonElement): void {
-  void addSample(s.text, s.label).catch(() => flashBtnError(btn))
+  const sig = s.sig || getTextSignature(s.text)
+  // 样本变更清旧缓存后,把当前标注直接落成判定/白名单,立刻生效
+  void addSample(s.text, s.label)
+    .then(() => {
+      if (s.label === "ad") {
+        return Promise.all([
+          replaceJudgments({
+            sig,
+            authorId: s.authorId,
+            isAd: true,
+            confidence: 1,
+            reason: "用户标注软广",
+            model: JUDGMENT_MODEL,
+            ts: Date.now()
+          }),
+          removeWhitelist(sig)
+        ]).then(([map, list]) => {
+          judgmentMap = map
+          whitelistSet = new Set(list)
+          authorAdSet = buildAuthorAdSet(map)
+          applyAiAction(sig, "hide")
+        })
+      }
+      return replaceJudgments()
+        .then(() => addWhitelist(sig))
+        .then((list) => {
+          whitelistSet = new Set(list)
+          applyAiNormal(sig)
+        })
+    })
+    .catch(() => flashBtnError(btn))
+}
+
+function applyAiNormal(sig: string): void {
+  for (const { card } of findAuthorCards(document)) {
+    if (getSignature(card) !== sig) continue
+    unhideAi(card)
+    removeFlagButtons(card)
+  }
+  for (const { item, text } of findCommentCards(document)) {
+    if (getTextSignature(text) === sig) unhideAi(item)
+  }
 }
 
 async function loadAiState(): Promise<void> {
@@ -172,13 +230,21 @@ async function loadAiState(): Promise<void> {
   whitelistSet = new Set(wl)
   authorAdSet = buildAuthorAdSet(map)
   aiEnable = cfg.aiEnable
+  aiScanAll = cfg.aiScanAll
   confidenceThreshold = cfg.aiConfidence
   patterns = pats
 }
 
+function pageTitle(): string {
+  return document.title
+    .replace(/^\([^)]*\)\s*/, "")
+    .replace(/\s*-\s*知乎$/, "")
+    .slice(0, 200)
+}
+
 function applyAiCards(root: ParentNode): void {
   if (!aiEnable) return
-  for (const { card, authorId, name } of findAuthorCards(root)) {
+  for (const { card, authorId, name, title } of findAuthorCards(root)) {
     const sig = getSignature(card)
     if (sig === "") continue
     if (whitelistSet.has(sig)) {
@@ -202,47 +268,33 @@ function applyAiCards(root: ParentNode): void {
     if (pendingSigs.has(sig)) continue
     const text = getFullText(card)
     if (!text) continue
-    // 三路任一命中送判:关键词 / 软广话术 / 惯犯作者
-    if (
-      !isSuspicious(text, patterns).hit &&
-      !matchesAdCopy(text) &&
-      !(authorId !== "" && authorAdSet.has(authorId))
-    ) {
-      continue
-    }
-    pendingSigs.add(sig)
-    void chrome.runtime
-      .sendMessage({
-        type: "judge",
-        sig,
-        authorId,
-        text,
-        authorName: name || authorId
-      })
-      .then((resp) => {
-        pendingSigs.delete(sig)
-        const r = resp as
-          | { action: Action; judgment: Judgment | null }
-          | undefined
-        if (!r || typeof r.action !== "string") return
-        if (r.judgment) {
-          judgmentMap[sig] = r.judgment
-          if (r.judgment.isAd && r.judgment.authorId) {
-            authorAdSet.add(r.judgment.authorId)
-          }
-        }
-        applyAiAction(sig, r.action)
-      })
-      .catch(() => {
-        // SW 被杀/消息端口关闭等:必删 pendingSigs,否则该卡本会话不再送判
-        pendingSigs.delete(sig)
-      })
+    // 高召回初筛 + 可选全量送判;命中任一信号即送 LLM
+    const scored = scoreAdSignals(text, patterns)
+    const knownAuthor = authorId !== "" && authorAdSet.has(authorId)
+    if (!aiScanAll && !scored.hit && !knownAuthor) continue
+    const signals = [...scored.signals]
+    if (knownAuthor) signals.push("惯犯作者")
+    requestJudge(
+      sig,
+      authorId,
+      text,
+      name || authorId,
+      title || pageTitle(),
+      signals,
+      (action) => applyAiAction(sig, action)
+    )
   }
 }
 
 function applyAiAction(sig: string, action: Action): void {
   for (const { card } of findAuthorCards(document)) {
     if (getSignature(card) !== sig) continue
+    // 白名单优先级高于在途 LLM 返回,防点击"非软广"后被旧请求重新藏掉
+    if (whitelistSet.has(sig)) {
+      unhideAi(card)
+      removeFlagButtons(card)
+      continue
+    }
     if (action === "hide") {
       hideAi(card)
       removeFlagButtons(card)
@@ -251,6 +303,107 @@ function applyAiAction(sig: string, action: Action): void {
       injectFlagButtons(card, onFlagHide, onFlagNormal)
     }
   }
+}
+
+function requestJudge(
+  sig: string,
+  authorId: string,
+  text: string,
+  authorName: string,
+  title: string,
+  signals: string[],
+  onAction: (action: Action) => void
+): void {
+  pendingSigs.add(sig)
+  void chrome.runtime
+    .sendMessage({
+      type: "judge",
+      sig,
+      authorId,
+      text,
+      authorName,
+      title,
+      signals
+    })
+    .then((resp) => {
+      pendingSigs.delete(sig)
+      const r = resp as
+        | { action: Action; judgment: Judgment | null }
+        | undefined
+      if (!r || typeof r.action !== "string") return
+      if (r.judgment) {
+        judgmentMap[sig] = r.judgment
+        if (r.judgment.isAd && r.judgment.authorId) {
+          authorAdSet.add(r.judgment.authorId)
+        }
+      }
+      onAction(r.action)
+    })
+    .catch(() => {
+      // SW 被杀/消息端口关闭等:必删 pendingSigs,否则该卡本会话不再送判
+      pendingSigs.delete(sig)
+    })
+}
+
+function applyCommentAiCards(root: ParentNode): void {
+  if (!aiEnable) return
+  for (const { item, authorId, name, text } of findCommentCards(root)) {
+    const sig = getTextSignature(text)
+    if (sig === "") continue
+    if (whitelistSet.has(sig)) {
+      unhideAi(item)
+      continue
+    }
+    const cached = judgmentMap[sig]
+    if (cached) {
+      if (cached.isAd && cached.confidence >= confidenceThreshold) {
+        hideAi(item)
+      }
+      continue
+    }
+    if (pendingSigs.has(sig)) continue
+    const scored = scoreAdSignals(text, patterns)
+    const knownAuthor = authorId !== "" && authorAdSet.has(authorId)
+    if (!aiScanAll && !scored.hit && !knownAuthor) continue
+    const signals = [...scored.signals]
+    if (knownAuthor) signals.push("惯犯作者")
+    requestJudge(
+      sig,
+      authorId,
+      text,
+      name || authorId,
+      pageTitle(),
+      signals,
+      (action) => applyCommentAiAction(sig, action)
+    )
+  }
+}
+
+function applyCommentAiAction(sig: string, action: Action): void {
+  if (whitelistSet.has(sig)) {
+    for (const { item, text } of findCommentCards(document)) {
+      if (getTextSignature(text) === sig) unhideAi(item)
+    }
+    return
+  }
+  if (action !== "hide") return
+  for (const { item, text } of findCommentCards(document)) {
+    if (getTextSignature(text) === sig) hideAi(item)
+  }
+}
+
+function injectCardButtons(root: Element): void {
+  injectBlockButtons(root, onBlock)
+  injectSampleButtons(root, onSample)
+  injectFlagButtons(root, onFlagHide, onFlagNormal)
+}
+
+function mutationTargetCard(m: MutationRecord): Element | null {
+  const target =
+    m.target.nodeType === Node.ELEMENT_NODE
+      ? (m.target as Element)
+      : m.target.parentElement
+  return target?.closest(CONTENT_SELECTOR) ?? null
 }
 
 function onMutations(
@@ -265,15 +418,60 @@ function onMutations(
       applyTo(el, rules)
       applyBlocklist(el, idSet, sigSet)
       applyAiCards(el)
-      injectBlockButtons(el, onBlock)
-      injectSampleButtons(el, onSample)
-      injectFlagButtons(el, onFlagHide, onFlagNormal)
+      applyCommentAiCards(el)
+      injectCardButtons(el)
+      // actions 行可能在卡片插入后才由 React 补上,只扫新增子树找不到祖先卡
+      const card = el.closest(CONTENT_SELECTOR)
+      if (card && card !== el) injectCardButtons(card)
+      const comment = el.closest(COMMENT_CONTENT_SELECTOR)
+      if (comment && comment !== el) applyCommentAiCards(comment)
+    }
+    if (m.type === "attributes") {
+      const attrTarget =
+        m.target.nodeType === Node.ELEMENT_NODE ? (m.target as Element) : null
+      if (attrTarget) {
+        hideIfMatches(attrTarget, rules)
+        applyTo(attrTarget, rules)
+      }
+    }
+    // React 重渲 actions 会删掉注入按钮;removedNodes 没有新增节点可扫,补回祖先卡
+    const targetCard = mutationTargetCard(m)
+    if (targetCard) {
+      // 服务端首屏卡可能先无作者 hash,水合后才补 data 属性;此时要补跑屏蔽/AI
+      if (m.type === "attributes") {
+        applyBlocklist(targetCard, idSet, sigSet)
+        applyAiCards(targetCard)
+      }
+      injectCardButtons(targetCard)
     }
   }
 }
 
+export function getRuleHealth(
+  pageKind: PageKind = detectPageKind(location)
+): RuleHealth[] {
+  return collectRuleHealth(document, new Set(rules.map((r) => r.id)), pageKind)
+}
+
 export function start(): void {
   ensureStyle()
+  chrome.runtime.onMessage.addListener(
+    (msg: unknown, _sender, sendResponse) => {
+      if (
+        typeof msg === "object" &&
+        msg !== null &&
+        (msg as { type?: unknown }).type === "ruleHealth"
+      ) {
+        const pageKind = detectPageKind(location)
+        const resp: RuleHealthResponse = {
+          path: location.pathname,
+          pageKind,
+          rules: getRuleHealth(pageKind)
+        }
+        sendResponse(resp)
+      }
+    }
+  )
   void Promise.all([
     loadConfig(),
     loadBlocklist(),
@@ -288,11 +486,13 @@ export function start(): void {
     whitelistSet = new Set(wl)
     authorAdSet = buildAuthorAdSet(map)
     aiEnable = config.aiEnable
+    aiScanAll = config.aiScanAll
     confidenceThreshold = config.aiConfidence
     patterns = pats
     applyTo(document, rules)
     applyBlocklist(document, idSet, sigSet)
     applyAiCards(document)
+    applyCommentAiCards(document)
     injectBlockButtons(document, onBlock)
     injectSampleButtons(document, onSample)
     injectFlagButtons(document, onFlagHide, onFlagNormal)
@@ -302,6 +502,17 @@ export function start(): void {
         idSet = toIdSet(list)
         sigSet = toSigSet(list)
         applyBlocklist(document, idSet, sigSet)
+      }
+      if (changes.aiJudgments) {
+        const next = changes.aiJudgments.newValue
+        if (
+          !next ||
+          (typeof next === "object" && Object.keys(next).length === 0)
+        ) {
+          // 缓存被清空(换样本等):摘掉旧 AI 隐藏/橙框,按新状态重扫
+          clearAiMarks(document)
+          removeFlagButtons(document)
+        }
       }
       if (changes.config) {
         // 分类开关变了:摘全部规则隐藏 attr,按新配置全量重扫。
@@ -319,20 +530,28 @@ export function start(): void {
         changes.aiWhitelist ||
         changes.aiPatterns
       ) {
+        const wasAiEnabled = aiEnable
         void loadAiState().then(() => {
-          if (!aiEnable) {
+          if (wasAiEnabled && !aiEnable) {
             // 关 AI:摘橙框/已藏 + flag 按钮,不碰规则和黑名单的隐藏
             clearAiMarks(document)
             removeFlagButtons(document)
           }
           applyAiCards(document)
+          applyCommentAiCards(document)
         })
       }
     })
     const observer = new MutationObserver((muts) => onMutations(muts, rules))
     observer.observe(document.body, {
       childList: true,
-      subtree: true
+      subtree: true,
+      attributes: true,
+      attributeFilter: [
+        "data-za-extra-module",
+        "data-zop",
+        "data-za-detail-view-path-module"
+      ]
     })
   })
 }
