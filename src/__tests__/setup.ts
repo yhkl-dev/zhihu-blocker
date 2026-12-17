@@ -5,7 +5,23 @@ const localStore: Record<string, unknown> = {}
 const sessionStore: Record<string, unknown> = {}
 const syncStore: Record<string, unknown> = {}
 
-function makeArea(store: Record<string, unknown>) {
+type StorageListener = (
+  changes: Record<string, { oldValue?: unknown; newValue?: unknown }>,
+  areaName: string
+) => void
+const storageListeners = new Set<StorageListener>()
+
+function notify(
+  changes: Record<string, { oldValue?: unknown; newValue?: unknown }>,
+  areaName: string
+) {
+  for (const fn of storageListeners) fn(changes, areaName)
+}
+
+function makeArea(
+  store: Record<string, unknown>,
+  areaName: "local" | "session" | "sync"
+) {
   return {
     get(keys: string | string[] | null) {
       const arr =
@@ -15,12 +31,28 @@ function makeArea(store: Record<string, unknown>) {
       return Promise.resolve(out)
     },
     set(items: Record<string, unknown>) {
-      Object.assign(store, items)
+      const changes: Record<
+        string,
+        { oldValue?: unknown; newValue?: unknown }
+      > = {}
+      for (const [k, v] of Object.entries(items)) {
+        changes[k] = { oldValue: store[k], newValue: v }
+        store[k] = v
+      }
+      notify(changes, areaName)
       return Promise.resolve()
     },
     remove(keys: string | string[]) {
       const arr = Array.isArray(keys) ? keys : [keys]
-      for (const k of arr) delete store[k]
+      const changes: Record<
+        string,
+        { oldValue?: unknown; newValue?: unknown }
+      > = {}
+      for (const k of arr) {
+        if (k in store) changes[k] = { oldValue: store[k] }
+        delete store[k]
+      }
+      notify(changes, areaName)
       return Promise.resolve()
     }
   }
@@ -28,10 +60,17 @@ function makeArea(store: Record<string, unknown>) {
 
 globalThis.chrome = {
   storage: {
-    local: makeArea(localStore),
-    session: makeArea(sessionStore),
-    sync: makeArea(syncStore),
-    onChanged: { addListener: () => {}, removeListener: () => {} }
+    local: makeArea(localStore, "local"),
+    session: makeArea(sessionStore, "session"),
+    sync: makeArea(syncStore, "sync"),
+    onChanged: {
+      addListener: (fn: StorageListener) => {
+        storageListeners.add(fn)
+      },
+      removeListener: (fn: StorageListener) => {
+        storageListeners.delete(fn)
+      }
+    }
   },
   runtime: {
     sendMessage: () => Promise.resolve(),
@@ -43,4 +82,5 @@ beforeEach(() => {
   for (const k of Object.keys(localStore)) delete localStore[k]
   for (const k of Object.keys(sessionStore)) delete sessionStore[k]
   for (const k of Object.keys(syncStore)) delete syncStore[k]
+  storageListeners.clear()
 })

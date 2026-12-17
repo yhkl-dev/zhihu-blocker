@@ -6,6 +6,10 @@ export const AUTHOR_BLOCKED_ATTR = "data-zhihu-blocker-author-blocked"
 export const AI_HIDE_ATTR = "data-zhihu-blocker-ai-hidden"
 export const AI_FLAG_ATTR = "data-zhihu-blocker-ai-flagged"
 
+const LAYOUT_FIX_ATTR = "data-zhihu-blocker-layout-fixed"
+const LAYOUT_MAIN_ATTR = "data-zhihu-blocker-layout-main"
+const MAIN_COLUMN_SELECTOR = '[class*="mainColumn"]'
+
 const STYLE_ID = "zhihu-blocker-style"
 
 // 页面注入按钮样式:class 驱动,顺带暗色适配(知乎深色主题下 inline 灰框半瞎)
@@ -16,6 +20,8 @@ export function ensureStyle(): void {
   style.textContent = `
 [${HIDDEN_ATTR}],[${AUTHOR_BLOCKED_ATTR}],[${AI_HIDE_ATTR}]{display:none!important}
 [${AI_FLAG_ATTR}]{outline:2px solid #ff9a2e!important;outline-offset:-2px}
+[${LAYOUT_MAIN_ATTR}]{flex:1 1 auto!important;width:auto!important;max-width:none!important;margin-right:0!important}
+[${LAYOUT_MAIN_ATTR}] ${MAIN_COLUMN_SELECTOR}{width:auto!important;max-width:none!important}
 .zb-btn{margin-left:8px;padding:0 6px;font-size:12px;line-height:18px;color:#8590a6;background:transparent;border:1px solid #ebebeb;border-radius:4px;cursor:pointer}
 .zb-btn:hover{color:#1a1a1a;border-color:#d3d3d3}
 .zb-btn-danger{color:#f53f3f;border-color:#fbc4c4}
@@ -52,12 +58,12 @@ export function clearAiMarks(root: ParentNode): void {
   }
 }
 
-const LAYOUT_FIX_ATTR = "data-zhihu-blocker-layout-fixed"
-
 // 侧栏被藏后,知乎 Topstory-container 用负 margin 向右拉宽 206px 给悬浮
 // 侧栏腾位,主列贴在左,藏栏后右侧留大空。向上找最近 grid 布局容器:
 // 负 margin 归零 + 退单列,主列随容器居中占满。只看两类容器修正:
 // 负 margin 的(首页)或多列 grid 的(问题页等真双列),单列正值的不乱动。
+// 2026 新版首页/问题页改成 flex 容器,藏掉侧栏那个 flex 子项后,
+// 给主列兄弟打 LAYOUT_MAIN_ATTR,靠注入 CSS 吃掉固定宽度并占满。
 // 只在 sidebar 类规则命中时调用,feed 卡等非侧栏隐藏不走这。
 export function fixSidebarLayout(el: Element): void {
   for (
@@ -67,6 +73,10 @@ export function fixSidebarLayout(el: Element): void {
   ) {
     if (node.hasAttribute(LAYOUT_FIX_ATTR)) return // 已修过
     const cs = getComputedStyle(node)
+    if (cs.display === "flex" || cs.display === "inline-flex") {
+      if (fixFlexSidebarLayout(node, el)) return
+      continue
+    }
     if (cs.display !== "grid" && cs.display !== "inline-grid") continue
     const marginRight = parseFloat(cs.marginRight)
     const trackCount = cs.gridTemplateColumns.split(" ").filter(Boolean).length
@@ -84,12 +94,41 @@ export function fixSidebarLayout(el: Element): void {
   }
 }
 
+function directChildContaining(
+  container: Element,
+  el: Element
+): Element | null {
+  for (const child of Array.from(container.children)) {
+    if (child === el || child.contains(el)) return child
+  }
+  return null
+}
+
+// 只在整个侧栏列被藏时展开主列;藏侧栏里某张文本卡不碰布局
+function fixFlexSidebarLayout(container: Element, el: Element): boolean {
+  const sideChild = directChildContaining(container, el)
+  if (!sideChild || !sideChild.hasAttribute(HIDDEN_ATTR)) return false
+  const mainChild = Array.from(container.children).find(
+    (child) =>
+      child !== sideChild &&
+      (child.matches(MAIN_COLUMN_SELECTOR) ||
+        child.querySelector(MAIN_COLUMN_SELECTOR) !== null)
+  )
+  if (!mainChild) return false
+  container.setAttribute(LAYOUT_FIX_ATTR, "flex")
+  mainChild.setAttribute(LAYOUT_MAIN_ATTR, "1")
+  return true
+}
+
 // 配置变更/侧栏恢复时,摘布局修复,容器回原布局
 export function restoreLayouts(root: ParentNode): void {
   for (const el of root.querySelectorAll<HTMLElement>(`[${LAYOUT_FIX_ATTR}]`)) {
     el.removeAttribute(LAYOUT_FIX_ATTR)
     el.style.removeProperty("margin-right")
     el.style.removeProperty("grid-template-columns")
+  }
+  for (const el of root.querySelectorAll(`[${LAYOUT_MAIN_ATTR}]`)) {
+    el.removeAttribute(LAYOUT_MAIN_ATTR)
   }
 }
 

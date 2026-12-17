@@ -107,6 +107,8 @@ export function removeFlagButtons(root: ParentNode): void {
 export interface SampleInput {
   text: string
   label: "ad" | "notad"
+  sig: string
+  authorId: string
 }
 
 // 注入"软广/非软广"标注按钮,点击抽全文回调。供 few-shot 样本库。
@@ -114,7 +116,7 @@ export function injectSampleButtons(
   root: ParentNode,
   onSample: (s: SampleInput, btn: HTMLButtonElement) => void
 ): void {
-  for (const { card } of findAuthorCards(root)) {
+  for (const { card, authorId } of findAuthorCards(root)) {
     if (card.querySelector(`[${SAMPLE_BTN_ATTR}]`)) continue
     const actions = card.querySelector(ACTIONS_SELECTOR)
     if (!actions) continue
@@ -131,7 +133,7 @@ export function injectSampleButtons(
         e.stopPropagation()
         const text = getFullText(card)
         if (!text) return
-        onSample({ text, label }, btn)
+        onSample({ text, label, sig: getSignature(card), authorId }, btn)
       })
       actions.append(btn)
     }

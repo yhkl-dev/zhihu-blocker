@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 
-import { judgeAd } from "../llm"
+import { judgeAd, testApiKey } from "../llm"
 
 function stubFetch(init: {
   ok?: boolean
@@ -38,9 +38,9 @@ describe("judgeAd", () => {
     expect(fn).toHaveBeenCalledTimes(1)
     const [url, init] = fn.mock.calls[0]
     expect(url).toContain("chat/completions")
-    expect(
-      (init.headers as Record<string, string>).Authorization
-    ).toBe("Bearer sk-test")
+    expect((init.headers as Record<string, string>).Authorization).toBe(
+      "Bearer sk-test"
+    )
     expect(j.isAd).toBe(true)
     expect(j.confidence).toBe(0.95)
     expect(j.reason).toBe("植入产品")
@@ -89,5 +89,110 @@ describe("judgeAd", () => {
     expect(j.isAd).toBe(false)
     expect(j.confidence).toBe(0)
     expect(j.reason).toBe("network down")
+  })
+
+  it("prompt 带标题/初筛信号/长文头尾", async () => {
+    const fn = stubFetch({
+      content: '{"isAd":false,"confidence":0.9,"reason":"正常"}'
+    })
+    const longText = `开头内容${"中间填充".repeat(1500)}结尾软广加微信`
+    await judgeAd("s", "a", longText, "作者", "k", [], {
+      title: "测试问题",
+      signals: ["联系方式", "导流动作"]
+    })
+    const [, init] = fn.mock.calls[0]
+    const body = JSON.parse((init as { body: string }).body)
+    const userPrompt = body.messages[1].content as string
+    expect(userPrompt).toContain("问题:测试问题")
+    expect(userPrompt).toContain("本地初筛信号:联系方式、导流动作")
+    expect(userPrompt).toContain("开头内容")
+    expect(userPrompt).toContain("结尾软广加微信")
+    expect(userPrompt).toContain("...[中略]...")
+  })
+
+  it("few-shot 按相似度挑选,新样本不挤掉相关旧样本", async () => {
+    const fn = stubFetch({
+      content: '{"isAd":false,"confidence":0.9,"reason":"正常"}'
+    })
+    const samples = Array.from({ length: 10 }, (_, i) => ({
+      id: `s${i}`,
+      text: `无关样本${i}今天天气不错`,
+      label: "ad" as const,
+      ts: 100 + i
+    }))
+    samples.push({
+      id: "relevant",
+      text: "量子护肤精华真实体验，亲测有效",
+      label: "ad",
+      ts: 1
+    })
+    await judgeAd("s", "a", "量子护肤精华怎么选", "作者", "k", samples)
+    const [, init] = fn.mock.calls[0]
+    const body = JSON.parse((init as { body: string }).body)
+    expect(body.messages[0].content).toContain("量子护肤精华真实体验")
+  })
+})
+
+describe("testApiKey", () => {
+  it("空 key 不请求", async () => {
+    const fn = vi.fn()
+    vi.stubGlobal("fetch", fn)
+    expect(await testApiKey("  ")).toMatchObject({ ok: false })
+    expect(fn).not.toHaveBeenCalled()
+  })
+
+  it("200 返回可用并携带 Bearer", async () => {
+    const fn = stubFetch({})
+    const result = await testApiKey(" sk-test ")
+    expect(result.ok).toBe(true)
+    const [url, init] = fn.mock.calls[0]
+    expect(url).toContain("/models")
+    expect((init?.headers as Record<string, string>).Authorization).toBe(
+      "Bearer sk-test"
+    )
+  })
+
+  it("401 返回认证失败", async () => {
+    stubFetch({ ok: false, status: 401 })
+    expect(await testApiKey("bad")).toMatchObject({
+      ok: false,
+      message: "认证失败(http 401)"
+    })
+  })
+
+  it("其他状态码返回请求失败", async () => {
+    stubFetch({ ok: false, status: 500 })
+    expect(await testApiKey("k")).toMatchObject({
+      ok: false,
+      message: "请求失败(http 500)"
+    })
+  })
+
+  it("网络异常返回错误消息", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        throw new Error("network down")
+      })
+    )
+    expect(await testApiKey("k")).toMatchObject({
+      ok: false,
+      message: "网络错误:network down"
+    })
+  })
+
+  it("abort 返回超时", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        const err = new Error("aborted")
+        err.name = "AbortError"
+        throw err
+      })
+    )
+    expect(await testApiKey("k")).toMatchObject({
+      ok: false,
+      message: "请求超时"
+    })
   })
 })

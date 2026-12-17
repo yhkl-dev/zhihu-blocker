@@ -14,6 +14,7 @@ describe("config", () => {
     expect(cfg.sidebar).toBe(true)
     expect(cfg.ads).toBe(true)
     expect(cfg.aiEnable).toBe(false)
+    expect(cfg.aiScanAll).toBe(false)
     expect(cfg.aiConfidence).toBe(0.8)
     expect(cfg.aiMaxCallsPerSession).toBe(200)
   })
