@@ -24,6 +24,8 @@ yarn-error.log*
 
 # local env files
 .env*.local
+/.zhihu-state.json
+/zhihu-state.json
 
 out/
 build/

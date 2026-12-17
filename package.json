@@ -12,6 +12,8 @@
     "package": "plasmo package",
     "test": "vitest run",
     "test:e2e": "pnpm build && playwright test",
+    "test:e2e:live": "pnpm build && playwright test --config=playwright.live.config.ts",
+    "export:zhihu-state": "node scripts/export-zhihu-state.mjs",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

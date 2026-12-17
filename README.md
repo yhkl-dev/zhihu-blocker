@@ -58,8 +58,9 @@ Plasmo (Chrome MV3) 扩展。藏掉知乎的广告、误用栏目,并可选接�
 ```bash
 pnpm install
 pnpm dev          # 开发模式
-pnpm test         # vitest(98 例,含 jsdom DOM 套件)
+pnpm test         # vitest(99 例,含 jsdom DOM 套件)
 pnpm test:e2e     # 构建 + Playwright 冒烟(加载扩展跑首页/问题页 fixture)
+pnpm test:e2e:live # 真实账号冒烟(需 ZHIHU_STORAGE_STATE_B64,见下)
 pnpm typecheck    # tsc --noEmit
 pnpm build        # 生产构建 build/chrome-mv3-prod
 ```
@@ -72,6 +73,20 @@ pnpm build        # 生产构建 build/chrome-mv3-prod
 
 - 单测:storage 沙盒 mock(`src/__tests__/setup.ts`),覆盖 storage 校验、LRU/迁移、备份导入导出、规则健康判定、LLM 解析边界、布局修复、attr 语义
 - E2E:`e2e/smoke.spec.ts` 无头加载构建产物,走本地 fixture 校验广告/侧栏隐藏、主列 1000px、按钮注入、`ruleHealth` 响应;CI 自动跑
+- 真实账号 live E2E:`e2e/live.spec.ts` 用测试账号 cookie 注入真实浏览器,校验真实首页登录态、内容卡加载、按钮注入和侧栏隐藏。由 `.github/workflows/e2e-live.yml` 在同仓库分支 PR + 每日定时 + 手动触发,绑定 `zhihu-live` 环境 secret `ZHIHU_STORAGE_STATE_B64`;fork PR 没有 secret,自动跳过。
+- 环境配置:`Settings → Environments → zhihu-live → Deployment branches` 需允许 PR 分支(如选 `No restriction`,或添加 `feat/*`);同仓库分支由 workflow `if` 限制,fork PR 不运行 live job。
+
+生成测试账号 storageState(不要用个人主账号;先创建上面 `zhihu-live` 环境并配置 secret):
+
+macOS 直接用已登录的 Chrome(不需要在 Playwright 里重新登录/过验证码):
+```bash
+# 先用本机 Chrome 登录专用测试账号,再执行;输出 base64 到剪贴板
+node scripts/export-zhihu-state.mjs | pbcopy
+```
+脚本只读取本机 Chrome 的知乎 cookies,通过 Keychain 解密后在 stdout 输出 storageState base64;stderr 只列 cookie 名称,不打印值。把剪贴板内容粘贴为 `ZHIHU_STORAGE_STATE_B64` secret。非 macOS 可自行导出 Playwright storageState JSON 后 base64。
+
+cookie 过期/被风控时 live workflow 会明确失败,重新在 Chrome 登录并覆盖 secret 即可。
+
 - **手动验证:[docs/MANUAL-TEST.md](docs/MANUAL-TEST.md)** — selector 全靠知乎类名,类名混淆 + A/B 随时让规则静默失效。改 rules 或知乎大改版后必须过一遍,含作者 hash 稳定性检查
 
 ## 隐私
