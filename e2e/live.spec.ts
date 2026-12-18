@@ -100,6 +100,24 @@ test("真实知乎首页:登录态、回答卡按钮注入、侧栏隐藏", asyn
       "真实首页未找到 RightSideBar 侧栏(选择器可能已失效)"
     ).toBeAttached({ timeout: 15_000 })
     await expect(sidebar).toHaveAttribute("data-zhihu-blocker-hidden", "1")
+
+    // 2K 宽屏:TShape 布局若渲染左侧导航 <aside>(唯一不带 data-tshape-right-sidebar 的 aside),应被隐藏
+    await page.setViewportSize({ width: 2560, height: 1440 })
+    await page.waitForTimeout(1200)
+    const leftNav = page.locator("aside:not([data-tshape-right-sidebar])")
+    if ((await leftNav.count()) > 0) {
+      await expect(leftNav.first()).toHaveAttribute(
+        "data-zhihu-blocker-hidden",
+        "1",
+        { timeout: 15_000 }
+      )
+    } else {
+      test.info().annotations.push({
+        type: "note",
+        description:
+          "2560x1440 viewport 下真实页未渲染 TShape 左侧导航,跳过隐藏断言"
+      })
+    }
   } finally {
     await context.close()
     await rm(userDataDir, { recursive: true, force: true })
