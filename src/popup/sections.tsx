@@ -1,5 +1,6 @@
 import { useState } from "react"
 
+import { AI_MODELS, type AiModel } from "~src/ai-model"
 import { exportBackupText } from "~src/backup"
 import { PAGE_LABELS } from "~src/health"
 import {
@@ -73,6 +74,33 @@ export function AiToggleSection({
         关键词/话术/惯犯任一命中才送云端 LLM。回答正文发往你自己的 DeepSeek
         key。
       </div>
+      <label
+        htmlFor="ai-model"
+        style={{
+          display: "flex",
+          alignItems: "center",
+          gap: 8,
+          padding: "4px 0",
+          fontSize: 12
+        }}>
+        判定模型
+        <select
+          id="ai-model"
+          value={config.aiModel}
+          onChange={(e) => setValue("aiModel", e.target.value as AiModel)}
+          style={{
+            padding: "2px 6px",
+            fontSize: 12,
+            border: "1px solid #ebebeb",
+            borderRadius: 4
+          }}>
+          {AI_MODELS.map((m) => (
+            <option key={m} value={m}>
+              {m}
+            </option>
+          ))}
+        </select>
+      </label>
       <label
         style={{
           display: "flex",
@@ -442,8 +470,8 @@ export function RuleHealthSection() {
   )
 }
 
-export function AiJudgmentsSection() {
-  const { list, markWhitelist, clearCache } = useAdJudgments()
+export function AiJudgmentsSection({ aiModel }: { aiModel: AiModel }) {
+  const { list, markWhitelist, clearCache } = useAdJudgments(aiModel)
 
   return (
     <>

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react"
 
+import type { AiModel } from "~src/ai-model"
 import { loadBlocklist, type BlockedAuthor } from "~src/blocklist"
 import type { RuleHealthResponse } from "~src/health"
 import { clearJudgments, loadJudgments, type Judgment } from "~src/judgments"
@@ -253,29 +254,37 @@ export function useStats(aiEnable: boolean) {
   return stats
 }
 
-export function useAdJudgments() {
+export function useAdJudgments(aiModel: AiModel) {
   const [list, setList] = useState<Judgment[]>([])
 
   const refresh = (): void => {
-    void Promise.all([loadJudgments(), loadWhitelist()]).then(([map, wl]) => {
-      const wset = new Set(wl)
-      setList(
-        Object.values(map)
-          .filter((j) => j.isAd && !wset.has(sigKey(j.sig)))
-          .sort((a, b) => b.ts - a.ts)
-          .slice(0, 20)
-      )
-    })
+    void Promise.all([loadJudgments(aiModel), loadWhitelist()]).then(
+      ([map, wl]) => {
+        const wset = new Set(wl)
+        setList(
+          Object.values(map)
+            .filter((j) => j.isAd && !wset.has(sigKey(j.sig)))
+            .sort((a, b) => b.ts - a.ts)
+            .slice(0, 20)
+        )
+      }
+    )
   }
 
   useEffect(() => {
     refresh()
     const listener = (changes: Record<string, unknown>, area: string) => {
-      if (changes.aiJudgments || isDataChange(changes, area)) refresh()
+      if (
+        changes.aiJudgments ||
+        changes.config ||
+        isDataChange(changes, area)
+      ) {
+        refresh()
+      }
     }
     chrome.storage.onChanged.addListener(listener)
     return () => chrome.storage.onChanged.removeListener(listener)
-  }, [])
+  }, [aiModel])
 
   function markWhitelist(sig: string): void {
     void remoteAddWhitelist(sig).then(refresh)

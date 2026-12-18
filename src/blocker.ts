@@ -1,3 +1,4 @@
+import { DEFAULT_AI_MODEL, type AiModel } from "~src/ai-model"
 import {
   COMMENT_CONTENT_SELECTOR,
   CONTENT_SELECTOR,
@@ -34,7 +35,6 @@ import {
   unhideAll
 } from "~src/hide"
 import {
-  JUDGMENT_MODEL,
   loadJudgments,
   replaceJudgments,
   saveJudgment,
@@ -104,6 +104,7 @@ let whitelistSet: Set<string> = new Set()
 let authorAdSet: Set<string> = new Set()
 let aiEnable = false
 let aiScanAll = false
+let aiModel: AiModel = DEFAULT_AI_MODEL
 let confidenceThreshold = 0.8
 let patterns: string[] = []
 // 配置变更时更新,onMutations 闭包读它,避免用启动时快照
@@ -153,7 +154,7 @@ function onFlagHide(
     isAd: true,
     confidence: 1,
     reason: "用户确认",
-    model: JUDGMENT_MODEL,
+    model: aiModel,
     ts: Date.now()
   })
     .then((map) => {
@@ -193,7 +194,7 @@ function onSample(s: SampleInput, btn: HTMLButtonElement): void {
             isAd: true,
             confidence: 1,
             reason: "用户标注软广",
-            model: JUDGMENT_MODEL,
+            model: aiModel,
             ts: Date.now()
           }),
           remoteRemoveWhitelist(sig)
@@ -226,13 +227,14 @@ function applyAiNormal(sig: string): void {
 }
 
 async function loadAiState(): Promise<void> {
-  const [map, wl, cfg, pats] = await Promise.all([
-    loadJudgments(),
+  const [wl, cfg, pats] = await Promise.all([
     loadWhitelist(),
     loadConfig(),
     loadPatterns()
   ])
+  const map = await loadJudgments(cfg.aiModel)
   judgmentMap = map
+  aiModel = cfg.aiModel
   whitelistSet = new Set(wl)
   authorAdSet = buildAuthorAdSet(map)
   aiEnable = cfg.aiEnable
@@ -529,14 +531,15 @@ export function start(): void {
   void Promise.all([
     loadConfig(),
     loadBlocklist(),
-    loadJudgments(),
     loadWhitelist(),
     loadPatterns()
-  ]).then(([config, blocked, map, wl, pats]) => {
+  ]).then(async ([config, blocked, wl, pats]) => {
+    const map = await loadJudgments(config.aiModel)
     rules = activeRules(config)
     idSet = toIdSet(blocked)
     sigSet = toSigKeySet(blocked)
     judgmentMap = map
+    aiModel = config.aiModel
     whitelistSet = new Set(wl)
     authorAdSet = buildAuthorAdSet(map)
     aiEnable = config.aiEnable

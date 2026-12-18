@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest"
 
+import { DEFAULT_AI_MODEL } from "../ai-model"
 import {
   CACHE_TTL_MS,
   clearJudgments,
-  JUDGMENT_MODEL,
   loadJudgments,
   saveJudgment,
   type Judgment
@@ -17,7 +17,7 @@ const j = (sig: string, isAd: boolean, ts?: number): Judgment => ({
   isAd,
   confidence: 0.9,
   reason: "r",
-  model: JUDGMENT_MODEL,
+  model: DEFAULT_AI_MODEL,
   ts: ts ?? Date.now()
 })
 
@@ -56,14 +56,16 @@ describe("judgments cache", () => {
     expect(Object.keys(await loadJudgments())).toEqual(["fresh"])
   })
 
-  it("模型不匹配的缓存过滤", async () => {
+  it("模型不匹配的缓存过滤,按当前模型隔离", async () => {
     await chrome.storage.local.set({
       aiJudgments: {
         current: j("current", true),
+        chat: { ...j("chat", true), model: "deepseek-chat" },
         oldModel: { ...j("oldModel", true), model: "old-model" }
       }
     })
     expect(Object.keys(await loadJudgments())).toEqual(["current"])
+    expect(Object.keys(await loadJudgments("deepseek-chat"))).toEqual(["chat"])
   })
 
   it("clearJudgments 清空缓存", async () => {

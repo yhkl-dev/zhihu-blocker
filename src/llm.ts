@@ -1,6 +1,7 @@
 // DeepSeek 调用纯函数。OpenAI 兼容。
 // 仅 background service worker 调用:避免 content script 跨域 + key 暴露页面上下文。
-import { JUDGMENT_MODEL, type Judgment } from "~src/judgments"
+import { DEFAULT_AI_MODEL, type AiModel } from "~src/ai-model"
+import type { Judgment } from "~src/judgments"
 import { MAX_SAMPLE_TEXT, type Sample } from "~src/samples"
 
 const ENDPOINT = "https://api.deepseek.com/chat/completions"
@@ -92,7 +93,8 @@ export async function judgeAd(
   authorName: string,
   apiKey: string,
   samples: Sample[],
-  context: JudgeContext = {}
+  context: JudgeContext = {},
+  model: AiModel = DEFAULT_AI_MODEL
 ): Promise<Judgment> {
   const ts = Date.now()
   if (!apiKey) {
@@ -102,7 +104,7 @@ export async function judgeAd(
       isAd: false,
       confidence: 0,
       reason: "no api key",
-      model: JUDGMENT_MODEL,
+      model,
       ts
     }
   }
@@ -127,7 +129,7 @@ export async function judgeAd(
         "Content-Type": "application/json"
       },
       body: JSON.stringify({
-        model: JUDGMENT_MODEL,
+        model,
         messages: [
           { role: "system", content: system },
           { role: "user", content: user }
@@ -145,7 +147,7 @@ export async function judgeAd(
         isAd: false,
         confidence: 0,
         reason: `http ${res.status}`,
-        model: JUDGMENT_MODEL,
+        model,
         ts
       }
     }
@@ -164,7 +166,7 @@ export async function judgeAd(
       isAd: parsed.isAd === true,
       confidence: clamp(parsed.confidence),
       reason: typeof parsed.reason === "string" ? parsed.reason : "",
-      model: JUDGMENT_MODEL,
+      model,
       ts
     }
   } catch (e) {
@@ -174,7 +176,7 @@ export async function judgeAd(
       isAd: false,
       confidence: 0,
       reason: e instanceof Error ? e.message : "fetch error",
-      model: JUDGMENT_MODEL,
+      model,
       ts
     }
   } finally {

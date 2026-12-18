@@ -1,3 +1,4 @@
+import { DEFAULT_AI_MODEL, isAiModel, type AiModel } from "~src/ai-model"
 import { CATEGORIES, type Category } from "~src/rules"
 import { PATTERNS_KEY } from "~src/sync-keys"
 import { storageItemBytes, WriteQueue } from "~src/sync-util"
@@ -13,6 +14,8 @@ export type Config = Record<Category, boolean> & {
   aiScanAll: boolean
   /** AI 判定藏的置信阈值 0..1 */
   aiConfidence: number
+  /** 判定使用的 DeepSeek 模型 */
+  aiModel: AiModel
   /** 单会话 LLM 调用上限,防成本爆炸 */
   aiMaxCallsPerSession: number
 }
@@ -29,6 +32,7 @@ export function sanitizeConfig(raw: unknown): Partial<Config> {
   }
   if (typeof o.aiEnable === "boolean") out.aiEnable = o.aiEnable
   if (typeof o.aiScanAll === "boolean") out.aiScanAll = o.aiScanAll
+  if (isAiModel(o.aiModel)) out.aiModel = o.aiModel
   if (typeof o.aiConfidence === "number" && Number.isFinite(o.aiConfidence)) {
     out.aiConfidence = Math.max(0, Math.min(1, o.aiConfidence))
   }
@@ -61,6 +65,7 @@ export function defaultConfig(): Config {
     aiEnable: false,
     aiScanAll: false,
     aiConfidence: 0.8,
+    aiModel: DEFAULT_AI_MODEL,
     aiMaxCallsPerSession: 200
   }
 }

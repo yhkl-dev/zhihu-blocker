@@ -22,6 +22,7 @@ describe("config", () => {
     expect(cfg.aiEnable).toBe(false)
     expect(cfg.aiScanAll).toBe(false)
     expect(cfg.aiConfidence).toBe(0.8)
+    expect(cfg.aiModel).toBe("deepseek-flash")
     expect(cfg.aiMaxCallsPerSession).toBe(200)
   })
 
@@ -42,6 +43,7 @@ describe("config", () => {
       config: {
         aiEnable: "yes",
         aiConfidence: 5,
+        aiModel: "unknown-model",
         aiMaxCallsPerSession: "many",
         "feed-ads": "true",
         unknownField: 1
@@ -50,6 +52,7 @@ describe("config", () => {
     const cfg = await loadConfig()
     expect(cfg.aiEnable).toBe(false)
     expect(cfg.aiConfidence).toBe(1) // 数字则 clamp
+    expect(cfg.aiModel).toBe("deepseek-flash")
     expect(cfg.aiMaxCallsPerSession).toBe(200)
     expect(cfg["feed-ads"]).toBe(true)
   })
@@ -57,6 +60,11 @@ describe("config", () => {
   it("aiConfidence 负数 clamp 到 0", async () => {
     await chrome.storage.sync.set({ config: { aiConfidence: -1 } })
     expect((await loadConfig()).aiConfidence).toBe(0)
+  })
+
+  it("aiModel 可选,合法值保留", async () => {
+    await chrome.storage.sync.set({ config: { aiModel: "deepseek-chat" } })
+    expect((await loadConfig()).aiModel).toBe("deepseek-chat")
   })
 })
 

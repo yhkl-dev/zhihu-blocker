@@ -8,7 +8,7 @@ Plasmo (Chrome MV3) 扩展。藏掉知乎的广告、误用栏目,并可选接�
 |------|------|
 | 规则屏蔽 | 按 CSS 选择器 + 可选文本子串,分类开关:信息流广告 / 右侧推荐栏 / 左侧导航栏 / 广告位。`src/rules.ts` 单一真相,失效只改选择器 |
 | 作者黑名单 | 回答卡"屏蔽"按钮:按 `author_member_hash_id` 抓同作者,按正文签名抓同内容不同作者 |
-| AI 软广识别 | 高召回初筛(关键词/联系方式/导流/收益/夸张话术/惯犯作者信号打分)任一命中送 DeepSeek,可选全量送判;带标题、初筛信号、长文头尾与相似 few-shot;判定缓存 + 白名单;橙框(低置信)卡可 [藏了]/[正常] 闭环标注;软广/非软广按钮直接落判定/白名单;评论区命中初筛同样送判,高置信自动藏 |
+| AI 软广识别 | 高召回初筛(关键词/联系方式/导流/收益/夸张话术/惯犯作者信号打分)任一命中送 DeepSeek,可选全量送判;判定模型可选(默认 `deepseek-flash`,可切 `deepseek-chat`,缓存按模型名过滤);带标题、初筛信号、长文头尾与相似 few-shot;判定缓存 + 白名单;橙框(低置信)卡可 [藏了]/[正常] 闭环标注;软广/非软广按钮直接落判定/白名单;评论区命中初筛同样送判,高置信自动藏 |
 | few-shot 样本 | 回答卡"软广/非软广"按钮或 popup 手动添加,样本注入 LLM prompt 提准度 |
 | 跨端同步 | 配置、黑名单、关键词、白名单、few-shot 样本经 `chrome.storage.sync` 跟随 Chrome 账号多设备同步;API key 与判定缓存只留本地 |
 | 配置备份 | popup 导出/导入 JSON(配置/黑名单/样本/关键词/白名单;不含 API key 与判定缓存) |
@@ -65,7 +65,7 @@ Plasmo (Chrome MV3) 扩展。藏掉知乎的广告、误用栏目,并可选接�
 ```bash
 pnpm install
 pnpm dev          # 开发模式
-pnpm test         # vitest(117 例,含 jsdom DOM 套件)
+pnpm test         # vitest(119 例,含 jsdom DOM 套件)
 pnpm test:e2e     # 构建 + Playwright 冒烟(加载扩展跑首页/问题页 fixture)
 pnpm test:e2e:live # 真实账号冒烟(需 ZHIHU_STORAGE_STATE_B64,见下)
 pnpm typecheck    # tsc --noEmit

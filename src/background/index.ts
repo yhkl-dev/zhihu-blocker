@@ -2,6 +2,7 @@
 // content script 经 chrome.runtime.sendMessage 调本 worker 调 DeepSeek,
 // 避免 content 跨域 + key 暴露页面上下文。
 // 同时作为 sync 用户数据的唯一写入口,串行化所有 read-modify-write。
+import { DEFAULT_AI_MODEL, type AiModel } from "~src/ai-model"
 import {
   clearJudgments,
   loadJudgments,
@@ -53,6 +54,7 @@ interface StatsResponse {
 let judgmentMap: Record<string, Judgment> = {}
 let whitelistSet: Set<string> = new Set()
 let aiEnable = false
+let aiModel: AiModel = DEFAULT_AI_MODEL
 let hasKey = false
 let confidenceThreshold = 0.8
 let maxCalls = 200
@@ -124,15 +126,16 @@ function isTestKeyMessage(m: unknown): m is TestKeyMessage {
 }
 
 async function loadState(): Promise<void> {
-  const [map, wl, cfg, key] = await Promise.all([
-    loadJudgments(),
+  const [wl, cfg, key] = await Promise.all([
     loadWhitelist(),
     loadConfig(),
     loadApiKey()
   ])
+  const map = await loadJudgments(cfg.aiModel)
   judgmentMap = map
   whitelistSet = new Set(wl)
   aiEnable = cfg.aiEnable
+  aiModel = cfg.aiModel
   confidenceThreshold = cfg.aiConfidence
   maxCalls = cfg.aiMaxCallsPerSession
   hasKey = key !== ""
@@ -256,7 +259,8 @@ async function handleJudge(m: JudgeMessage): Promise<JudgeResponse> {
       m.authorName,
       key,
       samples,
-      { title: m.title, signals: m.signals }
+      { title: m.title, signals: m.signals },
+      aiModel
     )
     // 判定期间样本被远端更新:旧 prompt 的结果丢弃,不落缓存
     if (epoch !== samplesEpoch) {
