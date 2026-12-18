@@ -1,7 +1,12 @@
+import { DEFAULT_AI_MODEL, isAiModel, type AiModel } from "~src/ai-model"
 import { CATEGORIES, type Category } from "~src/rules"
+import { PATTERNS_KEY } from "~src/sync-keys"
+import { storageItemBytes, WriteQueue } from "~src/sync-util"
 
 const STORAGE_KEY = "config"
 const API_KEY_STORAGE = "deepseekApiKey"
+const LEGACY_PATTERNS_KEY = "aiPatterns"
+const MAX_PATTERNS_ITEM_BYTES = 8000
 
 export type Config = Record<Category, boolean> & {
   aiEnable: boolean
@@ -9,6 +14,8 @@ export type Config = Record<Category, boolean> & {
   aiScanAll: boolean
   /** AI 判定藏的置信阈值 0..1 */
   aiConfidence: number
+  /** 判定使用的 DeepSeek 模型 */
+  aiModel: AiModel
   /** 单会话 LLM 调用上限,防成本爆炸 */
   aiMaxCallsPerSession: number
 }
@@ -25,6 +32,7 @@ export function sanitizeConfig(raw: unknown): Partial<Config> {
   }
   if (typeof o.aiEnable === "boolean") out.aiEnable = o.aiEnable
   if (typeof o.aiScanAll === "boolean") out.aiScanAll = o.aiScanAll
+  if (isAiModel(o.aiModel)) out.aiModel = o.aiModel
   if (typeof o.aiConfidence === "number" && Number.isFinite(o.aiConfidence)) {
     out.aiConfidence = Math.max(0, Math.min(1, o.aiConfidence))
   }
@@ -57,6 +65,7 @@ export function defaultConfig(): Config {
     aiEnable: false,
     aiScanAll: false,
     aiConfidence: 0.8,
+    aiModel: DEFAULT_AI_MODEL,
     aiMaxCallsPerSession: 200
   }
 }
@@ -72,19 +81,64 @@ export async function saveApiKey(key: string): Promise<void> {
   await chrome.storage.local.set({ [API_KEY_STORAGE]: key })
 }
 
-const PATTERNS_KEY = "aiPatterns"
-
 export function sanitizePatterns(raw: unknown): string[] {
   return Array.isArray(raw)
     ? raw.filter((x): x is string => typeof x === "string")
     : []
 }
 
-export async function loadPatterns(): Promise<string[]> {
-  const result = await chrome.storage.local.get(PATTERNS_KEY)
-  return sanitizePatterns(result[PATTERNS_KEY])
+function dedupePatterns(list: string[]): string[] {
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const p of list) {
+    if (p === "" || seen.has(p)) continue
+    seen.add(p)
+    out.push(p)
+  }
+  return out
 }
 
-export async function savePatterns(list: string[]): Promise<void> {
-  await chrome.storage.local.set({ [PATTERNS_KEY]: list })
+// 只要 sync 单项 ≤ 8KB,放不下就拒写,不静默丢用户关键词
+export function normalizePatternsForSave(list: string[]): string[] {
+  const next = dedupePatterns(list)
+  if (storageItemBytes(PATTERNS_KEY, next) > MAX_PATTERNS_ITEM_BYTES) {
+    throw new Error("关键词过多,超出同步空间上限,请删减后重试")
+  }
+  return next
+}
+
+const patternsQueue = new WriteQueue()
+
+export async function loadPatterns(): Promise<string[]> {
+  const result = await chrome.storage.sync.get(PATTERNS_KEY)
+  const raw: unknown = result[PATTERNS_KEY]
+  if (raw !== undefined) return sanitizePatterns(raw)
+  // 迁移前兜底:读旧 local 关键词,只读不写
+  const legacy = await chrome.storage.local.get(LEGACY_PATTERNS_KEY)
+  return dedupePatterns(sanitizePatterns(legacy[LEGACY_PATTERNS_KEY]))
+}
+
+export function savePatterns(list: string[]): Promise<void> {
+  return patternsQueue.run(async () => {
+    const next = normalizePatternsForSave(list)
+    try {
+      await chrome.storage.sync.set({ [PATTERNS_KEY]: next })
+    } catch (e) {
+      throw new Error(
+        `同步写入失败:${e instanceof Error ? e.message : "未知错误"}`
+      )
+    }
+  })
+}
+
+// 迁移用:旧数据超 8KB 时截断到能放下,不让迁移永远卡死
+export function fitPatternsForSync(list: string[]): string[] {
+  const next = dedupePatterns(list)
+  while (
+    next.length > 0 &&
+    storageItemBytes(PATTERNS_KEY, next) > MAX_PATTERNS_ITEM_BYTES
+  ) {
+    next.pop()
+  }
+  return next
 }

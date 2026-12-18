@@ -1,5 +1,8 @@
 import { beforeEach } from "vitest"
 
+import { resetSamplesCacheForTests } from "../samples"
+import { resetDeviceIdCacheForTests } from "../sync-util"
+
 // 内存 mock chrome.storage,跨 test 隔离(beforeEach 清空)。
 const localStore: Record<string, unknown> = {}
 const sessionStore: Record<string, unknown> = {}
@@ -83,4 +86,6 @@ beforeEach(() => {
   for (const k of Object.keys(sessionStore)) delete sessionStore[k]
   for (const k of Object.keys(syncStore)) delete syncStore[k]
   storageListeners.clear()
+  resetSamplesCacheForTests()
+  resetDeviceIdCacheForTests()
 })

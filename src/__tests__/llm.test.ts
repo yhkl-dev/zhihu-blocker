@@ -46,6 +46,19 @@ describe("judgeAd", () => {
     expect(j.reason).toBe("植入产品")
     expect(j.sig).toBe("s1")
     expect(j.authorId).toBe("a1")
+    const body = JSON.parse((init as { body: string }).body)
+    expect(body.model).toBe("deepseek-flash")
+    expect(j.model).toBe("deepseek-flash")
+  })
+
+  it("支持显式切换模型", async () => {
+    const fn = stubFetch({
+      content: '{"isAd":false,"confidence":0.5,"reason":"正常"}'
+    })
+    const j = await judgeAd("s", "a", "t", "n", "k", [], {}, "deepseek-chat")
+    const body = JSON.parse((fn.mock.calls[0][1] as { body: string }).body)
+    expect(body.model).toBe("deepseek-chat")
+    expect(j.model).toBe("deepseek-chat")
   })
 
   it("confidence 越界 clamp 到 0..1", async () => {

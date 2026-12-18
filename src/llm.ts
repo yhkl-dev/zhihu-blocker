@@ -1,12 +1,12 @@
 // DeepSeek 调用纯函数。OpenAI 兼容。
 // 仅 background service worker 调用:避免 content script 跨域 + key 暴露页面上下文。
-import { JUDGMENT_MODEL, type Judgment } from "~src/judgments"
-import type { Sample } from "~src/samples"
+import { DEFAULT_AI_MODEL, type AiModel } from "~src/ai-model"
+import type { Judgment } from "~src/judgments"
+import { MAX_SAMPLE_TEXT, type Sample } from "~src/samples"
 
 const ENDPOINT = "https://api.deepseek.com/chat/completions"
 const MODELS_ENDPOINT = "https://api.deepseek.com/models"
 const MAX_INPUT = 4000
-const SAMPLE_TEXT_LEN = 600
 const SAMPLE_PER_LABEL = 8
 const TIMEOUT_MS = 10000
 
@@ -44,8 +44,8 @@ function pickSamples(
     .filter((s) => s.label === label)
     .sort((a, b) => {
       const diff =
-        overlap(charGrams(b.text.slice(0, 1200)), targetGrams) -
-        overlap(charGrams(a.text.slice(0, 1200)), targetGrams)
+        overlap(charGrams(b.text.slice(0, MAX_SAMPLE_TEXT)), targetGrams) -
+        overlap(charGrams(a.text.slice(0, MAX_SAMPLE_TEXT)), targetGrams)
       return diff !== 0 ? diff : b.ts - a.ts
     })
     .slice(0, SAMPLE_PER_LABEL)
@@ -53,12 +53,12 @@ function pickSamples(
 
 function fewShotBlock(samples: Sample[], targetText: string): string {
   if (samples.length === 0) return ""
-  const targetGrams = charGrams(targetText.slice(0, 1200))
+  const targetGrams = charGrams(targetText.slice(0, MAX_SAMPLE_TEXT))
   const ads = pickSamples(samples, "ad", targetGrams)
-    .map((s) => s.text.slice(0, SAMPLE_TEXT_LEN))
+    .map((s) => s.text.slice(0, MAX_SAMPLE_TEXT))
     .join("\n---\n")
   const notads = pickSamples(samples, "notad", targetGrams)
-    .map((s) => s.text.slice(0, SAMPLE_TEXT_LEN))
+    .map((s) => s.text.slice(0, MAX_SAMPLE_TEXT))
     .join("\n---\n")
   return `\n\n参考示例(照此标准判定):
 软广示例:
@@ -93,7 +93,8 @@ export async function judgeAd(
   authorName: string,
   apiKey: string,
   samples: Sample[],
-  context: JudgeContext = {}
+  context: JudgeContext = {},
+  model: AiModel = DEFAULT_AI_MODEL
 ): Promise<Judgment> {
   const ts = Date.now()
   if (!apiKey) {
@@ -103,7 +104,7 @@ export async function judgeAd(
       isAd: false,
       confidence: 0,
       reason: "no api key",
-      model: JUDGMENT_MODEL,
+      model,
       ts
     }
   }
@@ -128,7 +129,7 @@ export async function judgeAd(
         "Content-Type": "application/json"
       },
       body: JSON.stringify({
-        model: JUDGMENT_MODEL,
+        model,
         messages: [
           { role: "system", content: system },
           { role: "user", content: user }
@@ -146,7 +147,7 @@ export async function judgeAd(
         isAd: false,
         confidence: 0,
         reason: `http ${res.status}`,
-        model: JUDGMENT_MODEL,
+        model,
         ts
       }
     }
@@ -165,7 +166,7 @@ export async function judgeAd(
       isAd: parsed.isAd === true,
       confidence: clamp(parsed.confidence),
       reason: typeof parsed.reason === "string" ? parsed.reason : "",
-      model: JUDGMENT_MODEL,
+      model,
       ts
     }
   } catch (e) {
@@ -175,7 +176,7 @@ export async function judgeAd(
       isAd: false,
       confidence: 0,
       reason: e instanceof Error ? e.message : "fetch error",
-      model: JUDGMENT_MODEL,
+      model,
       ts
     }
   } finally {

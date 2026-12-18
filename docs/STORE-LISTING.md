@@ -32,7 +32,7 @@
 
 **使用说明**
 
-打开 popup 勾选要屏蔽的分类。要用 AI 识别:填入 [[DeepSeek](https://platform.deepseek.com/)]] 的 API key 并打开"启用 AI 自动识别"。所有设定、黑名单、样本都存在本机浏览器 `chrome.storage`,不跨设备同步。
+打开 popup 勾选要屏蔽的分类。要用 AI 识别:填入 [[DeepSeek](https://platform.deepseek.com/)]] 的 API key 并打开"启用 AI 自动识别"。设定、黑名单、样本、关键词与白名单存在 `chrome.storage.sync`,随你本人的 Chrome 账号跨设备同步;API key 与 AI 判定缓存仅存本机。
 
 **隐私**
 
@@ -59,7 +59,7 @@ Hide ads and irrelevant modules on Zhihu, and get your feed back.
 
 **Setup**
 
-Tick the categories you want hidden in the popup. For AI detection, paste a [DeepSeek](https://platform.deepseek.com/) API key and enable "AI 自动识别". All settings, blocklist, and samples are stored in local `chrome.storage` and never synced across devices.
+Tick the categories you want hidden in the popup. For AI detection, paste a [DeepSeek](https://platform.deepseek.com/) API key and enable "AI 自动识别". Settings, blocklist, samples, keywords, and whitelist are stored in `chrome.storage.sync` and follow your own Chrome account across devices; your API key and AI judgment cache stay on the device only.
 
 **Privacy**
 
@@ -73,7 +73,7 @@ Please file an issue on [GitHub](https://github.com/yhkl-dev/zhihu-blocker/issue
 
 | 权限 | 用途 |
 |------|------|
-| `storage` | 在浏览器本地保存你的配置、黑名单、AI 判定缓存、few-shot 样本和 API key。其中仅配置走 `chrome.storage.sync`,其余全部 `local`,不跨设备明文同步 |
+| `storage` | 保存你的配置、黑名单、AI 判定缓存、few-shot 样本和 API key。配置与用户数据走 `chrome.storage.sync` 随 Chrome 账号跨设备同步;API key 与判定缓存仅存 `local`,不跨设备同步 |
 | `https://*.zhihu.com/*` 与 `https://zhihu.com/*`(host) | 这是插件的唯一工作对象:在知乎页面隐藏用户选定的内容模块、注入"屏蔽/标注"按钮、应用黑名单与 AI 判定结果 |
 | `https://api.deepseek.com/*`(host) | 仅在用户开启 AI 识别且本地初筛命中时,由后台把回答正文发送到用户自己填写的 DeepSeek API key 做软广判定 |
 

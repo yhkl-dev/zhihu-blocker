@@ -10,6 +10,7 @@ import {
 import { addBlocked, loadBlocklist, saveBlocklist } from "../blocklist"
 import { loadJudgments, saveJudgment } from "../judgments"
 import { addSample, loadSamples } from "../samples"
+import { sigKey } from "../sig-key"
 import {
   defaultConfig,
   loadApiKey,
@@ -109,7 +110,7 @@ describe("backup 导出导入", () => {
           { id: "bad", text: "t", label: "other", ts: 1 }
         ],
         patterns: ["p", 42],
-        whitelist: ["w", null]
+        whitelist: ["1abc", null, "not-a-key"]
       })
     )
     expect(data.exportedAt).toBe("2026-01-01T00:00:00.000Z")
@@ -118,6 +119,44 @@ describe("backup 导出导入", () => {
     expect(data.blockedAuthors).toHaveLength(1)
     expect(data.samples).toHaveLength(1)
     expect(data.patterns).toEqual(["p"])
-    expect(data.whitelist).toEqual(["w"])
+    expect(data.whitelist).toEqual(["1abc"])
+  })
+
+  it("patterns 超 8KB 时导入前拒绝且不覆盖现有数据", async () => {
+    await saveConfig({ ...defaultConfig(), sidebar: false })
+    await addBlocked({ id: "keep", name: "保留作者" })
+    const huge = Array.from(
+      { length: 100 },
+      (_, i) => `词${i}` + "甲".repeat(40)
+    )
+    const text = JSON.stringify({
+      version: 1,
+      exportedAt: "2026-01-01T00:00:00.000Z",
+      config: { ...defaultConfig(), sidebar: true },
+      blockedAuthors: [],
+      samples: [],
+      patterns: huge,
+      whitelist: []
+    })
+    await expect(importBackupText(text)).rejects.toThrow("同步空间上限")
+    expect((await loadConfig()).sidebar).toBe(false)
+    expect((await loadBlocklist()).map((a) => a.id)).toEqual(["keep"])
+  })
+
+  it("v1 备份的原始签名导入时转哈希键", () => {
+    const data = parseBackup(
+      JSON.stringify({
+        version: 1,
+        exportedAt: "2026-01-01T00:00:00.000Z",
+        config: {},
+        blockedAuthors: [{ id: "a1", name: "A", sig: "原始签名" }],
+        samples: [],
+        patterns: [],
+        whitelist: ["误判原文签名"]
+      })
+    )
+    expect(data.version).toBe(BACKUP_VERSION)
+    expect(data.blockedAuthors[0].sigKey).toBe(sigKey("原始签名"))
+    expect(data.whitelist).toEqual([sigKey("误判原文签名")])
   })
 })

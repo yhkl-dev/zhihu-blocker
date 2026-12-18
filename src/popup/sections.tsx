@@ -1,6 +1,7 @@
 import { useState } from "react"
 
-import { exportBackupText, importBackupText } from "~src/backup"
+import { AI_MODELS, type AiModel } from "~src/ai-model"
+import { exportBackupText } from "~src/backup"
 import { PAGE_LABELS } from "~src/health"
 import {
   useAdJudgments,
@@ -14,6 +15,7 @@ import {
 import { CATEGORIES } from "~src/rules"
 import type { Sample } from "~src/samples"
 import type { Config } from "~src/storage"
+import { remoteImportBackup } from "~src/sync-client"
 
 export function CategorySection({
   config,
@@ -72,6 +74,33 @@ export function AiToggleSection({
         关键词/话术/惯犯任一命中才送云端 LLM。回答正文发往你自己的 DeepSeek
         key。
       </div>
+      <label
+        htmlFor="ai-model"
+        style={{
+          display: "flex",
+          alignItems: "center",
+          gap: 8,
+          padding: "4px 0",
+          fontSize: 12
+        }}>
+        判定模型
+        <select
+          id="ai-model"
+          value={config.aiModel}
+          onChange={(e) => setValue("aiModel", e.target.value as AiModel)}
+          style={{
+            padding: "2px 6px",
+            fontSize: 12,
+            border: "1px solid #ebebeb",
+            borderRadius: 4
+          }}>
+          {AI_MODELS.map((m) => (
+            <option key={m} value={m}>
+              {m}
+            </option>
+          ))}
+        </select>
+      </label>
       <label
         style={{
           display: "flex",
@@ -142,6 +171,11 @@ export function PatternsSection() {
           添加
         </button>
       </div>
+      {patterns.error && (
+        <div style={{ color: "#f53f3f", fontSize: 11, marginBottom: 4 }}>
+          {patterns.error}
+        </div>
+      )}
       {patterns.list.length === 0 ? (
         <div style={{ color: "#8590a6", fontSize: 11 }}>
           空。命中任一关键词才送 LLM。
@@ -436,8 +470,8 @@ export function RuleHealthSection() {
   )
 }
 
-export function AiJudgmentsSection() {
-  const { list, markWhitelist, clearCache } = useAdJudgments()
+export function AiJudgmentsSection({ aiModel }: { aiModel: AiModel }) {
+  const { list, markWhitelist, clearCache } = useAdJudgments(aiModel)
 
   return (
     <>
@@ -585,6 +619,11 @@ export function SamplesSection() {
           回答卡可点"软广/非软广"按钮直接标注。样本注入 LLM prompt
           提准度;增删样本会清空旧判定缓存。
         </div>
+        {samples.error && (
+          <div style={{ color: "#f53f3f", fontSize: 11, marginTop: 2 }}>
+            {samples.error}
+          </div>
+        )}
       </div>
       {samples.list.length > 0 && (
         <div style={{ maxHeight: 160, overflowY: "auto", marginBottom: 12 }}>
@@ -663,7 +702,7 @@ export function BackupSection() {
     }
     setBusy(true)
     try {
-      const data = await importBackupText(await file.text())
+      const data = await remoteImportBackup(await file.text())
       setMessage(
         `导入成功:黑名单 ${data.blockedAuthors.length},样本 ${data.samples.length},关键词 ${data.patterns.length}`
       )

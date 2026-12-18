@@ -222,6 +222,15 @@ test("问题页:侧栏藏掉、主列占满、规则健康标问题页", async (
     expect(byId["question-sidebar"].status).toBe("ok")
     expect(byId["home-sidebar"].status).toBe("ok")
     expect(byId["feed-ad-card"].status).toBe("not-applicable")
+
+    // 屏蔽按钮经后台写 sync 黑名单后立即隐藏卡片
+    await page
+      .locator(".ContentItem-actions .zb-btn", { hasText: "屏蔽" })
+      .click()
+    await expect(page.locator(".ContentItem")).toHaveAttribute(
+      "data-zhihu-blocker-author-blocked",
+      "1"
+    )
     expect(health.rules.some((r) => r.status === "missing")).toBe(false)
   } finally {
     await closeFixture(fx)

@@ -1,6 +1,12 @@
 import { beforeEach, describe, expect, it } from "vitest"
 
-import { defaultConfig, loadConfig, loadPatterns, saveConfig } from "../storage"
+import {
+  defaultConfig,
+  loadConfig,
+  loadPatterns,
+  saveConfig,
+  savePatterns
+} from "../storage"
 
 beforeEach(async () => {
   await chrome.storage.sync.set({ config: {} })
@@ -16,6 +22,7 @@ describe("config", () => {
     expect(cfg.aiEnable).toBe(false)
     expect(cfg.aiScanAll).toBe(false)
     expect(cfg.aiConfidence).toBe(0.8)
+    expect(cfg.aiModel).toBe("deepseek-flash")
     expect(cfg.aiMaxCallsPerSession).toBe(200)
   })
 
@@ -36,6 +43,7 @@ describe("config", () => {
       config: {
         aiEnable: "yes",
         aiConfidence: 5,
+        aiModel: "unknown-model",
         aiMaxCallsPerSession: "many",
         "feed-ads": "true",
         unknownField: 1
@@ -44,6 +52,7 @@ describe("config", () => {
     const cfg = await loadConfig()
     expect(cfg.aiEnable).toBe(false)
     expect(cfg.aiConfidence).toBe(1) // 数字则 clamp
+    expect(cfg.aiModel).toBe("deepseek-flash")
     expect(cfg.aiMaxCallsPerSession).toBe(200)
     expect(cfg["feed-ads"]).toBe(true)
   })
@@ -51,6 +60,11 @@ describe("config", () => {
   it("aiConfidence 负数 clamp 到 0", async () => {
     await chrome.storage.sync.set({ config: { aiConfidence: -1 } })
     expect((await loadConfig()).aiConfidence).toBe(0)
+  })
+
+  it("aiModel 可选,合法值保留", async () => {
+    await chrome.storage.sync.set({ config: { aiModel: "deepseek-chat" } })
+    expect((await loadConfig()).aiModel).toBe("deepseek-chat")
   })
 })
 
@@ -65,5 +79,23 @@ describe("patterns", () => {
   it("非数组回空", async () => {
     await chrome.storage.local.set({ aiPatterns: "junk" })
     expect(await loadPatterns()).toEqual([])
+  })
+
+  it("savePatterns 写 sync,优先于旧 local 数据", async () => {
+    await chrome.storage.local.set({ aiPatterns: ["旧词"] })
+    await savePatterns(["加微信", "加微信", "公众号"])
+    expect((await chrome.storage.sync.get("zbPatterns")).zbPatterns).toEqual([
+      "加微信",
+      "公众号"
+    ])
+    expect(await loadPatterns()).toEqual(["加微信", "公众号"])
+  })
+
+  it("关键词超出 sync 单项 8KB 时拒写", async () => {
+    const huge = Array.from(
+      { length: 100 },
+      (_, i) => `词${i}` + "甲".repeat(40)
+    )
+    await expect(savePatterns(huge)).rejects.toThrow("同步空间上限")
   })
 })

@@ -1,15 +1,27 @@
 // Plasmo background service worker(MV3)。
 // content script 经 chrome.runtime.sendMessage 调本 worker 调 DeepSeek,
 // 避免 content 跨域 + key 暴露页面上下文。
+// 同时作为 sync 用户数据的唯一写入口,串行化所有 read-modify-write。
+import { DEFAULT_AI_MODEL, type AiModel } from "~src/ai-model"
 import {
+  clearJudgments,
   loadJudgments,
-  loadWhitelist,
   saveJudgment,
   type Judgment
 } from "~src/judgments"
 import { judgeAd, testApiKey } from "~src/llm"
-import { loadSamples } from "~src/samples"
+import {
+  loadSamples,
+  readSamplesMetaDevice,
+  samplesFingerprint
+} from "~src/samples"
+import { sigKey } from "~src/sig-key"
 import { loadApiKey, loadConfig } from "~src/storage"
+import { isDataChange, isSamplesChange } from "~src/sync-keys"
+import { migrateLegacyData } from "~src/sync-migration"
+import { isSyncOpMessage, runSyncOp } from "~src/sync-ops"
+import { getDeviceId } from "~src/sync-util"
+import { loadWhitelist } from "~src/whitelist"
 
 type Action = "hide" | "flag" | "pass"
 
@@ -42,6 +54,7 @@ interface StatsResponse {
 let judgmentMap: Record<string, Judgment> = {}
 let whitelistSet: Set<string> = new Set()
 let aiEnable = false
+let aiModel: AiModel = DEFAULT_AI_MODEL
 let hasKey = false
 let confidenceThreshold = 0.8
 let maxCalls = 200
@@ -49,6 +62,9 @@ let callCount = 0
 const inFlight = new Map<string, Promise<JudgeResponse>>()
 const SESSION_KEY = "aiCallCount"
 const LAST_ERROR_KEY = "aiLastError"
+const SAMPLES_FP_KEY = "aiSamplesFp"
+// 远端样本变更清空判定缓存时递增;在途判定回来发现 epoch 变了就丢弃
+let samplesEpoch = 0
 
 let lastError: string | null = null
 
@@ -110,15 +126,16 @@ function isTestKeyMessage(m: unknown): m is TestKeyMessage {
 }
 
 async function loadState(): Promise<void> {
-  const [map, wl, cfg, key] = await Promise.all([
-    loadJudgments(),
+  const [wl, cfg, key] = await Promise.all([
     loadWhitelist(),
     loadConfig(),
     loadApiKey()
   ])
+  const map = await loadJudgments(cfg.aiModel)
   judgmentMap = map
   whitelistSet = new Set(wl)
   aiEnable = cfg.aiEnable
+  aiModel = cfg.aiModel
   confidenceThreshold = cfg.aiConfidence
   maxCalls = cfg.aiMaxCallsPerSession
   hasKey = key !== ""
@@ -131,18 +148,79 @@ const stateReady = Promise.all([
   restoreLastError()
 ])
 
+// 迁移与 sync 写入统一串行:第一件事是完成旧数据迁移
+let migrationDone = false
+let migrationPromise: Promise<void> | null = null
+
+function ensureMigrated(): Promise<void> {
+  if (migrationDone) return Promise.resolve()
+  if (!migrationPromise) {
+    migrationPromise = migrateLegacyData()
+      .then(() => {
+        migrationDone = true
+      })
+      .catch((e) => {
+        migrationPromise = null
+        throw e
+      })
+  }
+  return migrationPromise
+}
+
+let opQueue: Promise<unknown> = Promise.resolve()
+
+function enqueueOp<T>(fn: () => Promise<T>): Promise<T> {
+  const p = opQueue.then(fn)
+  opQueue = p.catch(() => {})
+  return p
+}
+
+// SW 被任何事件唤醒时先尝试迁移;失败保留旧 local 数据,下次事件重试
+void ensureMigrated().catch(() => {})
+
+// 远端样本变化:清本地判定缓存(本机写入由写入方负责清,避免清掉刚写入的反馈判定)
+let samplesChangeQueue: Promise<void> = Promise.resolve()
+
+function scheduleSamplesSyncCheck(): void {
+  const p = samplesChangeQueue.then(checkRemoteSamplesChange)
+  samplesChangeQueue = p.catch(() => {})
+}
+
+async function checkRemoteSamplesChange(): Promise<void> {
+  const [samples, metaDevice, ownDevice, stored] = await Promise.all([
+    loadSamples(),
+    readSamplesMetaDevice(),
+    getDeviceId(),
+    chrome.storage.local.get(SAMPLES_FP_KEY)
+  ])
+  const fp = samplesFingerprint(samples)
+  const prev =
+    typeof stored[SAMPLES_FP_KEY] === "string" ? stored[SAMPLES_FP_KEY] : null
+  if (prev === fp) return
+  const isOwn = metaDevice !== null && metaDevice === ownDevice
+  if (prev !== null && !isOwn) {
+    samplesEpoch++
+    await clearJudgments()
+    judgmentMap = {}
+  }
+  await chrome.storage.local.set({ [SAMPLES_FP_KEY]: fp })
+}
+
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area !== "local" && area !== "sync") return
-  // 样本变更的缓存清理由写入方(popup/内容反馈)负责,
+  // 样本变更的缓存清理由写入方(popup/内容反馈)负责,或由远端检查处理,
   // 反馈按钮可先清缓存再写新判定,避免后台异步清掉刚写入的反馈
   // callCount/lastError 自己管,别让无关 storage 变更覆盖内存态
   if (
+    isDataChange(changes, area) ||
     changes.config ||
     changes.deepseekApiKey ||
-    changes.aiJudgments ||
-    changes.aiWhitelist
+    changes.aiJudgments
   ) {
     void loadState()
+  }
+  if (isSamplesChange(changes, area)) {
+    scheduleSamplesSyncCheck()
   }
 })
 
@@ -153,7 +231,7 @@ function actionFor(j: Judgment): Action {
 
 async function handleJudge(m: JudgeMessage): Promise<JudgeResponse> {
   await stateReady
-  if (whitelistSet.has(m.sig)) {
+  if (m.sig !== "" && whitelistSet.has(sigKey(m.sig))) {
     return { judgment: null, action: "pass", reason: "whitelisted" }
   }
   const cached = judgmentMap[m.sig]
@@ -171,6 +249,7 @@ async function handleJudge(m: JudgeMessage): Promise<JudgeResponse> {
   }
   // 预占:发起即计数,并发在途调用不绕上限
   incCallCount()
+  const epoch = samplesEpoch
   const p = (async (): Promise<JudgeResponse> => {
     const [key, samples] = await Promise.all([loadApiKey(), loadSamples()])
     const j = await judgeAd(
@@ -180,8 +259,13 @@ async function handleJudge(m: JudgeMessage): Promise<JudgeResponse> {
       m.authorName,
       key,
       samples,
-      { title: m.title, signals: m.signals }
+      { title: m.title, signals: m.signals },
+      aiModel
     )
+    // 判定期间样本被远端更新:旧 prompt 的结果丢弃,不落缓存
+    if (epoch !== samplesEpoch) {
+      return { judgment: null, action: "pass", reason: "samples changed" }
+    }
     // 置信 0 且非软广 = 调用失败(HTTP 错/解析错/网络),失败不落缓存,下轮可重试
     if (!j.isAd && j.confidence === 0) {
       if (j.reason !== "no api key") recordAiError(j.reason)
@@ -204,6 +288,41 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   }
   if (isTestKeyMessage(msg)) {
     void testApiKey(msg.apiKey).then(sendResponse)
+    return true
+  }
+  if (isSyncOpMessage(msg)) {
+    const opMsg = msg
+    void enqueueOp(async () => {
+      await ensureMigrated()
+      const result = await runSyncOp(opMsg)
+      // 本机样本变了,在途旧样本判定回来要丢弃
+      if (opMsg.op === "sampleAdd" || opMsg.op === "sampleRemove") {
+        samplesEpoch++
+      }
+      return result
+    }).then(
+      (result) => sendResponse({ ok: true, result }),
+      (e: unknown) =>
+        sendResponse({
+          ok: false,
+          error: e instanceof Error ? e.message : "同步操作失败"
+        })
+    )
+    return true
+  }
+  if (
+    typeof msg === "object" &&
+    msg !== null &&
+    (msg as { type?: unknown }).type === "ensureSync"
+  ) {
+    void enqueueOp(() => ensureMigrated()).then(
+      () => sendResponse({ ok: true }),
+      (e: unknown) =>
+        sendResponse({
+          ok: false,
+          error: e instanceof Error ? e.message : "数据迁移失败"
+        })
+    )
     return true
   }
   if (msg?.type === "stats") {

@@ -1,20 +1,11 @@
 import { useEffect, useState } from "react"
 
-import {
-  clearBlocklist,
-  loadBlocklist,
-  removeBlocked,
-  type BlockedAuthor
-} from "~src/blocklist"
+import type { AiModel } from "~src/ai-model"
+import { loadBlocklist, type BlockedAuthor } from "~src/blocklist"
 import type { RuleHealthResponse } from "~src/health"
-import {
-  addWhitelist,
-  clearJudgments,
-  loadJudgments,
-  loadWhitelist,
-  type Judgment
-} from "~src/judgments"
-import { addSample, loadSamples, removeSample, type Sample } from "~src/samples"
+import { clearJudgments, loadJudgments, type Judgment } from "~src/judgments"
+import { loadSamples, type Sample } from "~src/samples"
+import { sigKey } from "~src/sig-key"
 import {
   defaultConfig,
   loadApiKey,
@@ -22,9 +13,18 @@ import {
   loadPatterns,
   saveApiKey,
   saveConfig,
-  savePatterns,
   type Config
 } from "~src/storage"
+import {
+  remoteAddSample,
+  remoteAddWhitelist,
+  remoteClearBlocklist,
+  remoteRemoveBlocked,
+  remoteRemoveSample,
+  remoteSavePatterns
+} from "~src/sync-client"
+import { isDataChange, isSamplesChange } from "~src/sync-keys"
+import { loadWhitelist } from "~src/whitelist"
 
 export function useConfig() {
   const [config, setConfig] = useState<Config>(defaultConfig)
@@ -82,20 +82,25 @@ export function useBlocklist() {
   const [error, setError] = useState("")
 
   useEffect(() => {
-    void loadBlocklist().then(setBlocked)
-    const listener = (changes: {
-      blockedAuthors?: { newValue?: BlockedAuthor[] }
-    }) => {
-      if (changes.blockedAuthors) {
-        setBlocked(changes.blockedAuthors.newValue ?? [])
-      }
+    let active = true
+    void loadBlocklist().then((list) => {
+      if (active) setBlocked(list)
+    })
+    const listener = (changes: Record<string, unknown>, area: string) => {
+      if (!isDataChange(changes, area)) return
+      void loadBlocklist().then((list) => {
+        if (active) setBlocked(list)
+      })
     }
     chrome.storage.onChanged.addListener(listener)
-    return () => chrome.storage.onChanged.removeListener(listener)
+    return () => {
+      active = false
+      chrome.storage.onChanged.removeListener(listener)
+    }
   }, [])
 
   function remove(id: string): void {
-    void removeBlocked(id)
+    void remoteRemoveBlocked(id)
       .then((list) => {
         setBlocked(list)
         setError("")
@@ -104,7 +109,7 @@ export function useBlocklist() {
   }
 
   function clear(): void {
-    void clearBlocklist()
+    void remoteClearBlocklist()
       .then(() => {
         setBlocked([])
         setError("")
@@ -117,14 +122,23 @@ export function useBlocklist() {
 
 export function usePatterns() {
   const [list, setList] = useState<string[]>([])
+  const [error, setError] = useState("")
 
   useEffect(() => {
-    void loadPatterns().then(setList)
-    const listener = (changes: { aiPatterns?: { newValue?: string[] } }) => {
-      if (changes.aiPatterns) setList(changes.aiPatterns.newValue ?? [])
+    let active = true
+    const apply = (next: string[]) => {
+      if (active) setList(next)
+    }
+    void loadPatterns().then(apply)
+    const listener = (changes: Record<string, unknown>, area: string) => {
+      if (!isDataChange(changes, area)) return
+      void loadPatterns().then(apply)
     }
     chrome.storage.onChanged.addListener(listener)
-    return () => chrome.storage.onChanged.removeListener(listener)
+    return () => {
+      active = false
+      chrome.storage.onChanged.removeListener(listener)
+    }
   }, [])
 
   function add(v: string): void {
@@ -132,47 +146,82 @@ export function usePatterns() {
     if (!t || list.includes(t)) return
     const next = [...list, t]
     setList(next)
-    void savePatterns(next)
+    void remoteSavePatterns(next)
+      .then((saved) => {
+        setList(saved)
+        setError("")
+      })
+      .catch((e: unknown) => {
+        setError(e instanceof Error ? e.message : "保存失败")
+        void loadPatterns().then(setList)
+      })
   }
 
   function remove(v: string): void {
     const next = list.filter((x) => x !== v)
     setList(next)
-    void savePatterns(next)
+    void remoteSavePatterns(next)
+      .then((saved) => {
+        setList(saved)
+        setError("")
+      })
+      .catch((e: unknown) => {
+        setError(e instanceof Error ? e.message : "保存失败")
+        void loadPatterns().then(setList)
+      })
   }
 
-  return { list, add, remove }
+  return { list, add, remove, error }
 }
 
 export function useSamples() {
   const [list, setList] = useState<Sample[]>([])
+  const [error, setError] = useState("")
 
   useEffect(() => {
-    void loadSamples().then(setList)
-    const listener = (changes: { aiSamples?: { newValue?: Sample[] } }) => {
-      if (changes.aiSamples) setList(changes.aiSamples.newValue ?? [])
+    let active = true
+    const apply = (next: Sample[]) => {
+      if (active) setList(next)
+    }
+    void loadSamples().then(apply)
+    const listener = (changes: Record<string, unknown>, area: string) => {
+      if (!isSamplesChange(changes, area)) return
+      void loadSamples().then(apply)
     }
     chrome.storage.onChanged.addListener(listener)
-    return () => chrome.storage.onChanged.removeListener(listener)
+    return () => {
+      active = false
+      chrome.storage.onChanged.removeListener(listener)
+    }
   }, [])
 
   function add(text: string, label: Sample["label"]): void {
     const t = text.trim()
     if (!t) return
-    void addSample(t, label).then((list) => {
-      setList(list)
-      return clearJudgments()
-    })
+    void remoteAddSample(t, label)
+      .then((next) => {
+        setList(next)
+        setError("")
+        return clearJudgments()
+      })
+      .catch((e: unknown) => {
+        setError(e instanceof Error ? e.message : "保存失败")
+      })
   }
 
   function remove(id: string): void {
-    void removeSample(id).then((list) => {
-      setList(list)
-      return clearJudgments()
-    })
+    void remoteRemoveSample(id)
+      .then((next) => {
+        setList(next)
+        setError("")
+        return clearJudgments()
+      })
+      .catch((e: unknown) => {
+        setError(e instanceof Error ? e.message : "删除失败")
+      })
   }
 
-  return { list, add, remove }
+  return { list, add, remove, error }
 }
 
 export interface Stats {
@@ -205,35 +254,40 @@ export function useStats(aiEnable: boolean) {
   return stats
 }
 
-export function useAdJudgments() {
+export function useAdJudgments(aiModel: AiModel) {
   const [list, setList] = useState<Judgment[]>([])
 
   const refresh = (): void => {
-    void Promise.all([loadJudgments(), loadWhitelist()]).then(([map, wl]) => {
-      const wset = new Set(wl)
-      setList(
-        Object.values(map)
-          .filter((j) => j.isAd && !wset.has(j.sig))
-          .sort((a, b) => b.ts - a.ts)
-          .slice(0, 20)
-      )
-    })
+    void Promise.all([loadJudgments(aiModel), loadWhitelist()]).then(
+      ([map, wl]) => {
+        const wset = new Set(wl)
+        setList(
+          Object.values(map)
+            .filter((j) => j.isAd && !wset.has(sigKey(j.sig)))
+            .sort((a, b) => b.ts - a.ts)
+            .slice(0, 20)
+        )
+      }
+    )
   }
 
   useEffect(() => {
     refresh()
-    const listener = (changes: {
-      aiJudgments?: unknown
-      aiWhitelist?: unknown
-    }) => {
-      if (changes.aiJudgments || changes.aiWhitelist) refresh()
+    const listener = (changes: Record<string, unknown>, area: string) => {
+      if (
+        changes.aiJudgments ||
+        changes.config ||
+        isDataChange(changes, area)
+      ) {
+        refresh()
+      }
     }
     chrome.storage.onChanged.addListener(listener)
     return () => chrome.storage.onChanged.removeListener(listener)
-  }, [])
+  }, [aiModel])
 
   function markWhitelist(sig: string): void {
-    void addWhitelist(sig).then(refresh)
+    void remoteAddWhitelist(sig).then(refresh)
   }
 
   function clearCache(): void {

@@ -31,7 +31,7 @@ function IndexPopup() {
       <ThresholdSection config={config} setValue={setValue} />
       <StatsLine aiEnable={config.aiEnable} />
       <RuleHealthSection />
-      <AiJudgmentsSection />
+      <AiJudgmentsSection aiModel={config.aiModel} />
       <SamplesSection />
       <BlocklistSection />
       <BackupSection />
