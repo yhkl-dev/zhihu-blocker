@@ -78,7 +78,9 @@ export const RULES: ReadonlyArray<Rule> = [
   },
   {
     id: "home-sidebar",
-    selector: '[data-za-detail-view-path-module="RightSideBar"]',
+    // TShape 宽屏布局的右侧栏是 aside[data-tshape-right-sidebar],不一定带旧 data-za 属性
+    selector:
+      '[data-za-detail-view-path-module="RightSideBar"], [data-tshape-right-sidebar]',
     category: "sidebar",
     label: "首页右侧栏"
   },
@@ -101,7 +103,7 @@ export const RULES: ReadonlyArray<Rule> = [
     // 文本子串匹配类规则一律框定侧栏容器,裸 .Card 会误伤正文卡
     id: "salt-author",
     selector:
-      '[data-za-detail-view-path-module="RightSideBar"] .Card, .GlobalSideBar .Card',
+      '[data-za-detail-view-path-module="RightSideBar"] .Card, [data-tshape-right-sidebar] .Card, .GlobalSideBar .Card',
     text: "盐言作者平台",
     category: "sidebar",
     label: "盐言作者平台"
@@ -109,7 +111,7 @@ export const RULES: ReadonlyArray<Rule> = [
   {
     id: "paid-consult",
     selector:
-      '[data-za-detail-view-path-module="RightSideBar"] .Card, .GlobalSideBar .Card',
+      '[data-za-detail-view-path-module="RightSideBar"] .Card, [data-tshape-right-sidebar] .Card, .GlobalSideBar .Card',
     text: "付费咨询",
     category: "sidebar",
     label: "付费咨询/知乎知学堂"
@@ -117,7 +119,7 @@ export const RULES: ReadonlyArray<Rule> = [
   {
     id: "recommend-follow",
     selector:
-      '[data-za-detail-view-path-module="RightSideBar"] .Card, .GlobalSideBar .Card',
+      '[data-za-detail-view-path-module="RightSideBar"] .Card, [data-tshape-right-sidebar] .Card, .GlobalSideBar .Card',
     text: "推荐关注",
     category: "sidebar",
     label: "推荐关注"

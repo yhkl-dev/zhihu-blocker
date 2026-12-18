@@ -18,7 +18,7 @@
 | 首页 feed | `feed-ad-guanggao`:"广告"标签卡藏 |
 | 首页 feed | `feed-ad-card` / `feed-top-banner`:`.TopstoryItem--advertCard`、`.Pc-feedAd-container`、`.Pc-Business-Card-PcTopFeedBanner` 全藏(新版无"广告/推广"文本) |
 | 问题页 | `question-sidebar`:右侧栏(`.Question-sideColumn`)消失 |
-| 首页 | `home-sidebar`:右侧栏消失,**且文章列表主列占满、不再贴左大空**(flex 布局修复生效:容器 `data-zhihu-blocker-layout-fixed="flex"`,主列 `data-zhihu-blocker-layout-main="1"`) |
+| 首页 | `home-sidebar`:右侧栏(`[data-za-detail-view-path-module="RightSideBar"]` 或 `[data-tshape-right-sidebar]`)消失,**且文章列表主列占满、不再贴左大空**(flex 布局修复生效:容器 `data-zhihu-blocker-layout-fixed="flex"`,主列 `data-zhihu-blocker-layout-main="1"`) |
 | 问题页 | `question-sidebar`:右侧栏消失,主列占满居中 |
 | 宽屏/2K+ | `left-side-nav`:TShape 布局左侧导航(`aside:not([data-tshape-right-sidebar])`)消失,主列/右侧栏布局正常不塌 |
 | 首页/头部 | `creator-center`:"创作中心"入口(`.Card.CreatorEntrance` 及头部 `a[href*="/creator"]`)藏 |

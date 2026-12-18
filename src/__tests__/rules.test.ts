@@ -33,6 +33,7 @@ describe("rules 完整性", () => {
       ".Question-sideColumn",
       ".Card.CreatorEntrance",
       '[data-za-detail-view-path-module="RightSideBar"] .Card',
+      "[data-tshape-right-sidebar]",
       "aside:not([data-tshape-right-sidebar])"
     ]) {
       expect(selectors).toContain(anchor)
