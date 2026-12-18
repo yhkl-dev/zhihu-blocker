@@ -191,6 +191,18 @@ test("首页 2K:左侧导航隐藏、右侧栏不被误伤、布局正常", asyn
       enabled: false,
       hits: 1
     })
+
+    // TShape 右侧栏真实 DOM 只有 data-tshape-right-sidebar,不带旧 RightSideBar 属性也要藏
+    await rightAside.evaluate((el) =>
+      el.removeAttribute("data-za-detail-view-path-module")
+    )
+    await fx.worker.evaluate(async () => {
+      await chrome.storage.sync.set({
+        config: { sidebar: true, "left-nav": true }
+      })
+    })
+    await expect(rightAside).toHaveAttribute("data-zhihu-blocker-hidden", "1")
+    await expect(rightAside).toBeHidden()
   } finally {
     await closeFixture(fx)
   }
