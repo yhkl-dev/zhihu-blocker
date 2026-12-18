@@ -20,7 +20,9 @@ interface FixtureContext {
   userDataDir: string
 }
 
-async function launchWithExtension(): Promise<FixtureContext> {
+async function launchWithExtension(
+  viewport: { width: number; height: number } = { width: 1400, height: 1000 }
+): Promise<FixtureContext> {
   const userDataDir = await mkdtemp(
     path.join(os.tmpdir(), "zhihu-blocker-e2e-")
   )
@@ -28,7 +30,7 @@ async function launchWithExtension(): Promise<FixtureContext> {
   const launchOptions: Parameters<typeof chromium.launchPersistentContext>[1] =
     {
       headless: true,
-      viewport: { width: 1400, height: 1000 },
+      viewport,
       args: [
         `--disable-extensions-except=${extensionPath}`,
         `--load-extension=${extensionPath}`,
@@ -107,10 +109,8 @@ test("首页:广告/侧栏藏掉、主列占满、按钮注入、规则健康正
     await expect(
       page.locator(".AppHeader a[href*='/creator']")
     ).toHaveAttribute("data-zhihu-blocker-hidden", "1")
-    await expect(page.locator("aside.css-left-nav")).toHaveAttribute(
-      "data-zhihu-blocker-hidden",
-      "1"
-    )
+    // 1400 宽屏以下 fixture 不渲染 TShape 左侧导航
+    await expect(page.locator("aside.css-left-nav")).toHaveCount(0)
     const mainWidth = await page
       .locator(".Topstory-mainColumn")
       .evaluate((el) => Math.round(el.getBoundingClientRect().width))
@@ -140,6 +140,57 @@ test("首页:广告/侧栏藏掉、主列占满、按钮注入、规则健康正
       "data-zhihu-blocker-ai-hidden",
       "1"
     )
+  } finally {
+    await closeFixture(fx)
+  }
+})
+
+test("首页 2K:左侧导航隐藏、右侧栏不被误伤、布局正常", async () => {
+  const fx = await launchWithExtension({ width: 2560, height: 1440 })
+  try {
+    // 关闭右侧栏开关,确认左导航规则不会误伤带 data-tshape-right-sidebar 的右栏
+    await fx.worker.evaluate(async () => {
+      await chrome.storage.sync.set({
+        config: { sidebar: false, "left-nav": true }
+      })
+    })
+    const page = await fx.context.newPage()
+    await page.goto("https://www.zhihu.com/")
+    await waitForButtons(page)
+
+    const leftNav = page.locator("aside.css-left-nav")
+    const rightAside = page.locator("aside[data-tshape-right-sidebar]")
+    await expect(leftNav).toHaveCount(1)
+    await expect(leftNav).toHaveAttribute("data-zhihu-blocker-hidden", "1")
+    await expect(leftNav).toBeHidden()
+    await expect(rightAside).toHaveCount(1)
+    await expect(rightAside).toBeVisible()
+    await expect(rightAside).not.toHaveAttribute(
+      "data-zhihu-blocker-hidden",
+      "1"
+    )
+    // 左导航选择器只能匹配左栏,不能把右栏当成左导航
+    await expect(
+      page.locator("aside:not([data-tshape-right-sidebar])")
+    ).toHaveCount(1)
+    // 左导航不触发右侧栏布局修复,主列保持原宽
+    expect(
+      await page
+        .locator(".Topstory-mainColumn")
+        .evaluate((el) => Math.round(el.getBoundingClientRect().width))
+    ).toBe(694)
+
+    const health = await ruleHealth(fx.worker)
+    const byId = Object.fromEntries(health.rules.map((r) => [r.id, r]))
+    expect(byId["left-side-nav"]).toMatchObject({
+      status: "ok",
+      enabled: true,
+      hits: 1
+    })
+    expect(byId["home-sidebar"]).toMatchObject({
+      enabled: false,
+      hits: 1
+    })
   } finally {
     await closeFixture(fx)
   }

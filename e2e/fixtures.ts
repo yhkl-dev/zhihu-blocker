@@ -19,7 +19,6 @@ export const HOME_HTML = `<!doctype html>
   <header class="AppHeader">
     <a href="https://www.zhihu.com/creator">创作中心</a>
   </header>
-  <aside class="css-left-nav"><a href="/">首页</a></aside>
   <div class="Topstory-container">
     <div class="Topstory-mainColumn">
       <div class="Pc-Business-Card-PcTopFeedBanner">顶部广告横幅</div>
@@ -38,14 +37,31 @@ export const HOME_HTML = `<!doctype html>
         </div>
       </div>
     </div>
-    <div class="RightSideBar" data-za-detail-view-path-module="RightSideBar">
+    <aside class="RightSideBar" data-tshape-right-sidebar data-za-detail-view-path-module="RightSideBar">
       <div class="Card CreatorEntrance">创作中心 Lv4</div>
       <div class="Card">盐言作者平台</div>
       <div class="Card">付费咨询/知乎知学堂</div>
       <div class="Card">推荐关注</div>
       <div class="HotSearchCard">大家都在搜</div>
-    </div>
+    </aside>
   </div>
+  <script>
+    // 模拟知乎 TShape 响应式布局:仅 2K+ 宽屏才渲染左侧导航 aside
+    const wideMedia = window.matchMedia("(min-width: 2000px)");
+    function syncWideNav() {
+      let nav = document.querySelector("aside.css-left-nav");
+      if (wideMedia.matches && !nav) {
+        nav = document.createElement("aside");
+        nav.className = "css-left-nav";
+        nav.innerHTML = '<a href="/">首页</a>';
+        document.body.prepend(nav);
+      } else if (!wideMedia.matches && nav) {
+        nav.remove();
+      }
+    }
+    wideMedia.addEventListener("change", syncWideNav);
+    syncWideNav();
+  </script>
 </body>
 </html>`
 
