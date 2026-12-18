@@ -19,6 +19,7 @@ export const HOME_HTML = `<!doctype html>
   <header class="AppHeader">
     <a href="https://www.zhihu.com/creator">创作中心</a>
   </header>
+  <aside class="css-left-nav"><a href="/">首页</a></aside>
   <div class="Topstory-container">
     <div class="Topstory-mainColumn">
       <div class="Pc-Business-Card-PcTopFeedBanner">顶部广告横幅</div>

@@ -32,7 +32,8 @@ describe("rules 完整性", () => {
       ".Pc-Business-Card-PcTopFeedBanner",
       ".Question-sideColumn",
       ".Card.CreatorEntrance",
-      '[data-za-detail-view-path-module="RightSideBar"] .Card'
+      '[data-za-detail-view-path-module="RightSideBar"] .Card',
+      "aside:not([data-tshape-right-sidebar])"
     ]) {
       expect(selectors).toContain(anchor)
     }
