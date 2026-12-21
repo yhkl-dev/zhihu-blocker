@@ -3,6 +3,7 @@ import { useState } from "react"
 import { AI_MODELS, type AiModel } from "~src/ai-model"
 import { exportBackupText } from "~src/backup"
 import { PAGE_LABELS } from "~src/health"
+import { judgmentPreview } from "~src/judgments"
 import {
   useAdJudgments,
   useApiKey,
@@ -527,7 +528,7 @@ export function AiJudgmentsSection({ aiModel }: { aiModel: AiModel }) {
               </span>
               <button
                 type="button"
-                onClick={() => markWhitelist(j.sig, j.preview ?? j.reason)}
+                onClick={() => markWhitelist(j.sig, judgmentPreview(j))}
                 style={{
                   color: "#f53f3f",
                   background: "transparent",

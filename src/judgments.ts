@@ -22,6 +22,11 @@ export interface Judgment {
   ts: number
 }
 
+// 旧缓存无预览时不要拿 reason 冒充正文预览
+export function judgmentPreview(j: Judgment): string | undefined {
+  return j.preview
+}
+
 const KEY = "aiJudgments"
 const MAX = 1000
 

@@ -67,7 +67,7 @@ Plasmo (Chrome MV3) 扩展。藏掉知乎的广告、误用栏目,并可选接�
 ```bash
 pnpm install
 pnpm dev          # 开发模式
-pnpm test         # vitest(141 例,含 jsdom DOM 套件)
+pnpm test         # vitest(143 例,含 jsdom DOM 套件)
 pnpm test:e2e     # 构建 + Playwright 冒烟(加载扩展跑首页/问题页 fixture)
 pnpm test:e2e:live # 真实账号冒烟(需 ZHIHU_STORAGE_STATE_B64,见下)
 pnpm typecheck    # tsc --noEmit

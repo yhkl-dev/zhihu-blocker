@@ -194,13 +194,22 @@ function onFlagNormal(
   preview: string,
   btn: HTMLButtonElement
 ): void {
+  const key = sigKey(sig)
+  const hadKey = key !== "" && whitelistSet.has(key)
+  // 先乐观进白名单,挡住 removeFlagButtons 触发 mutation 回扫时旧缓存重新标橙框
+  if (key !== "") whitelistSet.add(key)
   unhideAi(item)
   removeFlagButtons(item)
   void remoteAddWhitelist(sig, clipPreview(preview))
     .then((list) => {
       whitelistSet = new Set(list)
     })
-    .catch(() => flashBtnError(btn))
+    .catch(() => {
+      if (key !== "" && !hadKey) whitelistSet.delete(key)
+      applyAiCards(item)
+      applyCommentAiCards(item)
+      flashBtnError(btn)
+    })
 }
 
 function onSample(s: SampleInput, btn: HTMLButtonElement): void {
