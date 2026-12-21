@@ -10,7 +10,8 @@ import {
   RuleHealthSection,
   SamplesSection,
   StatsLine,
-  ThresholdSection
+  ThresholdSection,
+  WhitelistSection
 } from "~src/popup/sections"
 
 function IndexPopup() {
@@ -32,6 +33,7 @@ function IndexPopup() {
       <StatsLine aiEnable={config.aiEnable} />
       <RuleHealthSection />
       <AiJudgmentsSection aiModel={config.aiModel} />
+      <WhitelistSection />
       <SamplesSection />
       <BlocklistSection />
       <BackupSection />

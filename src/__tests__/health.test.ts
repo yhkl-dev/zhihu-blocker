@@ -67,6 +67,47 @@ describe("collectRuleHealth", () => {
     )
   })
 
+  it("搜索页/用户主页:侧栏规则可判 ok/missing,其余不适用", () => {
+    const searchSide = document.createElement("div")
+    searchSide.className = "SearchSideBar"
+    document.body.append(searchSide)
+    const searchOk = collectRuleHealth(
+      document,
+      new Set(["home-sidebar", "trending-search", "feed-ad-card"]),
+      "search"
+    )
+    const searchById = Object.fromEntries(searchOk.map((r) => [r.id, r]))
+    expect(searchById["home-sidebar"]).toMatchObject({
+      status: "ok",
+      hits: 1
+    })
+    expect(searchById["trending-search"].status).toBe("empty")
+    expect(searchById["feed-ad-card"].status).toBe("not-applicable")
+
+    document.body.innerHTML = ""
+    const searchMissing = collectRuleHealth(
+      document,
+      new Set(["home-sidebar"]),
+      "search"
+    )
+    expect(searchMissing.find((r) => r.id === "home-sidebar")?.status).toBe(
+      "missing"
+    )
+
+    const profileSide = document.createElement("div")
+    profileSide.className = "Profile-sideColumn"
+    document.body.append(profileSide)
+    const profile = collectRuleHealth(
+      document,
+      new Set(["home-sidebar"]),
+      "profile"
+    )
+    expect(profile.find((r) => r.id === "home-sidebar")).toMatchObject({
+      status: "ok",
+      hits: 1
+    })
+  })
+
   it("命中即 ok,不再按预期标 missing", () => {
     const side = document.createElement("div")
     side.setAttribute("data-za-detail-view-path-module", "RightSideBar")

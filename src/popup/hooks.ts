@@ -21,10 +21,16 @@ import {
   remoteClearBlocklist,
   remoteRemoveBlocked,
   remoteRemoveSample,
+  remoteRemoveWhitelistKey,
   remoteSavePatterns
 } from "~src/sync-client"
 import { isDataChange, isSamplesChange } from "~src/sync-keys"
-import { loadWhitelist } from "~src/whitelist"
+import {
+  loadWhitelist,
+  loadWhitelistEntries,
+  WHITELIST_META_KEY,
+  type WhitelistEntry
+} from "~src/whitelist"
 
 export function useConfig() {
   const [config, setConfig] = useState<Config>(defaultConfig)
@@ -286,8 +292,8 @@ export function useAdJudgments(aiModel: AiModel) {
     return () => chrome.storage.onChanged.removeListener(listener)
   }, [aiModel])
 
-  function markWhitelist(sig: string): void {
-    void remoteAddWhitelist(sig).then(refresh)
+  function markWhitelist(sig: string, preview?: string): void {
+    void remoteAddWhitelist(sig, preview).then(refresh)
   }
 
   function clearCache(): void {
@@ -295,6 +301,40 @@ export function useAdJudgments(aiModel: AiModel) {
   }
 
   return { list, markWhitelist, clearCache }
+}
+
+export function useWhitelistEntries() {
+  const [entries, setEntries] = useState<WhitelistEntry[]>([])
+  const [error, setError] = useState("")
+
+  useEffect(() => {
+    let active = true
+    const apply = (next: WhitelistEntry[]) => {
+      if (active) setEntries(next)
+    }
+    void loadWhitelistEntries().then(apply)
+    const listener = (changes: Record<string, unknown>, area: string) => {
+      if (!isDataChange(changes, area) && !changes[WHITELIST_META_KEY]) return
+      void loadWhitelistEntries().then(apply)
+    }
+    chrome.storage.onChanged.addListener(listener)
+    return () => {
+      active = false
+      chrome.storage.onChanged.removeListener(listener)
+    }
+  }, [])
+
+  function remove(key: string): void {
+    void remoteRemoveWhitelistKey(key)
+      .then(() => loadWhitelistEntries())
+      .then((next) => {
+        setEntries(next)
+        setError("")
+      })
+      .catch(() => setError("移除失败,请重试"))
+  }
+
+  return { entries, remove, error }
 }
 
 export function useRuleHealth() {

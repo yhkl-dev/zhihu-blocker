@@ -26,11 +26,18 @@ export function ensureStyle(): void {
 .zb-btn:hover{color:#1a1a1a;border-color:#d3d3d3}
 .zb-btn-danger{color:#f53f3f;border-color:#fbc4c4}
 .zb-btn-ok{color:#00b42a;border-color:#beebc8}
+.zb-comment-actions{display:flex;flex-wrap:wrap;align-items:center;margin-top:4px}
+.zb-comment-actions .zb-btn:first-child{margin-left:0}
+.zb-toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:2147483647;display:flex;align-items:center;gap:12px;max-width:calc(100vw - 32px);padding:8px 12px;font-size:13px;line-height:20px;color:#1a1a1a;background:#fff;border:1px solid #ebebeb;border-radius:6px;box-shadow:0 4px 16px rgba(0,0,0,.12)}
+.zb-toast-undo{padding:0 6px;font-size:12px;line-height:20px;color:#1772f6;background:transparent;border:1px solid #b3d0fb;border-radius:4px;cursor:pointer;white-space:nowrap}
+.zb-toast-undo:disabled{opacity:.5;cursor:default}
 @media (prefers-color-scheme: dark){
   .zb-btn{color:#8a94a6;border-color:#3a4156}
   .zb-btn:hover{color:#e6e6e6;border-color:#4a5268}
   .zb-btn-danger{color:#f76965;border-color:#5c3b3b}
   .zb-btn-ok{color:#3ddc84;border-color:#2e5c40}
+  .zb-toast{color:#e6e6e6;background:#1f2329;border-color:#3a4156;box-shadow:0 4px 16px rgba(0,0,0,.4)}
+  .zb-toast-undo{color:#6ea8ff;border-color:#3b5c8f}
 }
 `
   ;(document.head ?? document.documentElement).append(style)

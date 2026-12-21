@@ -2,6 +2,7 @@
 // 仅 background service worker 调用:避免 content script 跨域 + key 暴露页面上下文。
 import { DEFAULT_AI_MODEL, type AiModel } from "~src/ai-model"
 import type { Judgment } from "~src/judgments"
+import { clipPreview } from "~src/preview"
 import { MAX_SAMPLE_TEXT, type Sample } from "~src/samples"
 
 const ENDPOINT = "https://api.deepseek.com/chat/completions"
@@ -97,10 +98,12 @@ export async function judgeAd(
   model: AiModel = DEFAULT_AI_MODEL
 ): Promise<Judgment> {
   const ts = Date.now()
+  const preview = clipPreview(text)
   if (!apiKey) {
     return {
       sig,
       authorId,
+      preview,
       isAd: false,
       confidence: 0,
       reason: "no api key",
@@ -144,6 +147,7 @@ export async function judgeAd(
       return {
         sig,
         authorId,
+        preview,
         isAd: false,
         confidence: 0,
         reason: `http ${res.status}`,
@@ -163,6 +167,7 @@ export async function judgeAd(
     return {
       sig,
       authorId,
+      preview,
       isAd: parsed.isAd === true,
       confidence: clamp(parsed.confidence),
       reason: typeof parsed.reason === "string" ? parsed.reason : "",
@@ -173,6 +178,7 @@ export async function judgeAd(
     return {
       sig,
       authorId,
+      preview,
       isAd: false,
       confidence: 0,
       reason: e instanceof Error ? e.message : "fetch error",

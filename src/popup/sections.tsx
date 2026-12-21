@@ -10,7 +10,8 @@ import {
   usePatterns,
   useRuleHealth,
   useSamples,
-  useStats
+  useStats,
+  useWhitelistEntries
 } from "~src/popup/hooks"
 import { CATEGORIES } from "~src/rules"
 import type { Sample } from "~src/samples"
@@ -526,7 +527,7 @@ export function AiJudgmentsSection({ aiModel }: { aiModel: AiModel }) {
               </span>
               <button
                 type="button"
-                onClick={() => markWhitelist(j.sig)}
+                onClick={() => markWhitelist(j.sig, j.preview ?? j.reason)}
                 style={{
                   color: "#f53f3f",
                   background: "transparent",
@@ -536,6 +537,68 @@ export function AiJudgmentsSection({ aiModel }: { aiModel: AiModel }) {
                   whiteSpace: "nowrap"
                 }}>
                 误判
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+    </>
+  )
+}
+
+export function WhitelistSection() {
+  const { entries, remove, error } = useWhitelistEntries()
+
+  return (
+    <>
+      <h3 style={{ margin: "0 0 8px", fontSize: 14, color: "#646464" }}>
+        误判白名单（{entries.length}）
+      </h3>
+      {error && (
+        <div style={{ color: "#f53f3f", fontSize: 12, marginBottom: 8 }}>
+          {error}
+        </div>
+      )}
+      {entries.length === 0 ? (
+        <div style={{ color: "#8590a6", fontSize: 12, marginBottom: 12 }}>
+          空。橙框卡点“正常”或 AI 判定列表点“误判”后出现在这里。
+        </div>
+      ) : (
+        <div style={{ maxHeight: 180, overflowY: "auto", marginBottom: 12 }}>
+          {entries.map((e) => (
+            <div
+              key={e.key}
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "flex-start",
+                gap: 8,
+                padding: "4px 0",
+                fontSize: 12,
+                borderBottom: "1px solid #f5f5f5"
+              }}>
+              <span
+                style={{
+                  flex: 1,
+                  color: e.preview ? "#333" : "#8590a6",
+                  overflow: "hidden",
+                  textOverflow: "ellipsis",
+                  whiteSpace: "nowrap"
+                }}>
+                {e.preview || e.key}
+              </span>
+              <button
+                type="button"
+                onClick={() => remove(e.key)}
+                style={{
+                  color: "#f53f3f",
+                  background: "transparent",
+                  border: "none",
+                  cursor: "pointer",
+                  fontSize: 12,
+                  whiteSpace: "nowrap"
+                }}>
+                移除
               </button>
             </div>
           ))}

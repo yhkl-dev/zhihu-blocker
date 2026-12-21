@@ -8,12 +8,19 @@ import {
 import {
   applyBlocklist,
   injectBlockButtons,
+  injectCommentBlockButtons,
+  injectCommentFlagButtons,
   injectFlagButtons,
   injectSampleButtons,
   removeFlagButtons,
   type SampleInput
 } from "~src/author-block"
-import { loadBlocklist, toIdSet, toSigKeySet } from "~src/blocklist"
+import {
+  loadBlocklist,
+  toIdSet,
+  toSigKeySet,
+  type BlockedAuthor
+} from "~src/blocklist"
 import { getFullText, getSignature, getTextSignature } from "~src/content-sig"
 import {
   collectRuleHealth,
@@ -40,6 +47,7 @@ import {
   saveJudgment,
   type Judgment
 } from "~src/judgments"
+import { clipPreview } from "~src/preview"
 import { RULES, type Category } from "~src/rules"
 import { sigKey } from "~src/sig-key"
 import { loadConfig, loadPatterns, type Config } from "~src/storage"
@@ -47,9 +55,11 @@ import {
   remoteAddBlocked,
   remoteAddSample,
   remoteAddWhitelist,
+  remoteRemoveBlocked,
   remoteRemoveWhitelist
 } from "~src/sync-client"
 import { isDataChange } from "~src/sync-keys"
+import { showUndoToast } from "~src/toast"
 import { loadWhitelist } from "~src/whitelist"
 
 type Action = "hide" | "flag" | "pass"
@@ -111,15 +121,24 @@ let patterns: string[] = []
 let rules: ReadonlyArray<(typeof RULES)[number]> = []
 const pendingSigs = new Set<string>()
 
+function applyBlocklistState(list: BlockedAuthor[]): void {
+  idSet = toIdSet(list)
+  sigSet = toSigKeySet(list)
+  applyBlocklist(document, idSet, sigSet)
+}
+
 function onBlock(
   author: { id: string; name: string; sig?: string },
   btn: HTMLButtonElement
 ): void {
   void remoteAddBlocked(author)
     .then((list) => {
-      idSet = toIdSet(list)
-      sigSet = toSigKeySet(list)
-      applyBlocklist(document, idSet, sigSet)
+      applyBlocklistState(list)
+      const label = clipPreview(author.name || author.id, 32)
+      showUndoToast(`已屏蔽 ${label}`, async () => {
+        const next = await remoteRemoveBlocked(author.id)
+        applyBlocklistState(next)
+      })
     })
     .catch(() => flashBtnError(btn))
 }
@@ -143,14 +162,16 @@ function flashBtnError(btn: HTMLButtonElement): void {
 
 // flag 卡 [藏了]:判定置信拉满落库,作者进惯犯集,当场藏
 function onFlagHide(
-  card: Element,
+  item: Element,
   sig: string,
   authorId: string,
+  preview: string,
   btn: HTMLButtonElement
 ): void {
   void saveJudgment({
     sig,
     authorId,
+    preview: clipPreview(preview),
     isAd: true,
     confidence: 1,
     reason: "用户确认",
@@ -160,21 +181,22 @@ function onFlagHide(
     .then((map) => {
       judgmentMap = map
       authorAdSet = buildAuthorAdSet(map)
-      hideAi(card)
-      removeFlagButtons(card)
+      hideAi(item)
+      removeFlagButtons(item)
     })
     .catch(() => flashBtnError(btn))
 }
 
 // flag 卡 [正常]:进白名单解标。storage 监听会兜底同步其他卡
 function onFlagNormal(
-  card: Element,
+  item: Element,
   sig: string,
+  preview: string,
   btn: HTMLButtonElement
 ): void {
-  unhideAi(card)
-  removeFlagButtons(card)
-  void remoteAddWhitelist(sig)
+  unhideAi(item)
+  removeFlagButtons(item)
+  void remoteAddWhitelist(sig, clipPreview(preview))
     .then((list) => {
       whitelistSet = new Set(list)
     })
@@ -191,6 +213,7 @@ function onSample(s: SampleInput, btn: HTMLButtonElement): void {
           replaceJudgments({
             sig,
             authorId: s.authorId,
+            preview: clipPreview(s.text),
             isAd: true,
             confidence: 1,
             reason: "用户标注软广",
@@ -206,7 +229,7 @@ function onSample(s: SampleInput, btn: HTMLButtonElement): void {
         })
       }
       return replaceJudgments()
-        .then(() => remoteAddWhitelist(sig))
+        .then(() => remoteAddWhitelist(sig, clipPreview(s.text)))
         .then((list) => {
           whitelistSet = new Set(list)
           applyAiNormal(sig)
@@ -222,7 +245,9 @@ function applyAiNormal(sig: string): void {
     removeFlagButtons(card)
   }
   for (const { item, text } of findCommentCards(document)) {
-    if (getTextSignature(text) === sig) unhideAi(item)
+    if (getTextSignature(text) !== sig) continue
+    unhideAi(item)
+    removeFlagButtons(item)
   }
 }
 
@@ -359,12 +384,19 @@ function applyCommentAiCards(root: ParentNode): void {
     if (sig === "") continue
     if (whitelistSet.has(sigKey(sig))) {
       unhideAi(item)
+      removeFlagButtons(item)
       continue
     }
     const cached = judgmentMap[sig]
     if (cached) {
-      if (cached.isAd && cached.confidence >= confidenceThreshold) {
-        hideAi(item)
+      if (cached.isAd) {
+        if (cached.confidence >= confidenceThreshold) {
+          hideAi(item)
+          removeFlagButtons(item)
+        } else {
+          flagAi(item)
+          injectCommentFlagButtons(item, onFlagHide, onFlagNormal)
+        }
       }
       continue
     }
@@ -387,15 +419,20 @@ function applyCommentAiCards(root: ParentNode): void {
 }
 
 function applyCommentAiAction(sig: string, action: Action): void {
-  if (whitelistSet.has(sigKey(sig))) {
-    for (const { item, text } of findCommentCards(document)) {
-      if (getTextSignature(text) === sig) unhideAi(item)
-    }
-    return
-  }
-  if (action !== "hide") return
   for (const { item, text } of findCommentCards(document)) {
-    if (getTextSignature(text) === sig) hideAi(item)
+    if (getTextSignature(text) !== sig) continue
+    if (whitelistSet.has(sigKey(sig))) {
+      unhideAi(item)
+      removeFlagButtons(item)
+      continue
+    }
+    if (action === "hide") {
+      hideAi(item)
+      removeFlagButtons(item)
+    } else if (action === "flag") {
+      flagAi(item)
+      injectCommentFlagButtons(item, onFlagHide, onFlagNormal)
+    }
   }
 }
 
@@ -405,12 +442,34 @@ function injectCardButtons(root: Element): void {
   injectFlagButtons(root, onFlagHide, onFlagNormal)
 }
 
+function injectCommentButtons(root: ParentNode): void {
+  injectCommentBlockButtons(root, onBlock)
+  injectCommentFlagButtons(root, onFlagHide, onFlagNormal)
+}
+
 function mutationTargetCard(m: MutationRecord): Element | null {
   const target =
     m.target.nodeType === Node.ELEMENT_NODE
       ? (m.target as Element)
       : m.target.parentElement
   return target?.closest(CONTENT_SELECTOR) ?? null
+}
+
+function commentItemFor(el: Element): Element | null {
+  const content = el.closest(COMMENT_CONTENT_SELECTOR)
+  if (content) {
+    return content.closest("div[data-id]") ?? content.parentElement
+  }
+  const item = el.closest("div[data-id]")
+  return item?.querySelector(COMMENT_CONTENT_SELECTOR) ? item : null
+}
+
+function mutationTargetComment(m: MutationRecord): Element | null {
+  const target =
+    m.target.nodeType === Node.ELEMENT_NODE
+      ? (m.target as Element)
+      : m.target.parentElement
+  return target ? commentItemFor(target) : null
 }
 
 function onMutations(
@@ -427,11 +486,21 @@ function onMutations(
       applyAiCards(el)
       applyCommentAiCards(el)
       injectCardButtons(el)
+      injectCommentButtons(el)
       // actions 行可能在卡片插入后才由 React 补上,只扫新增子树找不到祖先卡
       const card = el.closest(CONTENT_SELECTOR)
       if (card && card !== el) injectCardButtons(card)
       const comment = el.closest(COMMENT_CONTENT_SELECTOR)
-      if (comment && comment !== el) applyCommentAiCards(comment)
+      if (comment && comment !== el) {
+        applyCommentAiCards(comment)
+        injectCommentButtons(comment)
+      }
+      const commentItem = commentItemFor(el)
+      if (commentItem && commentItem !== el) {
+        applyBlocklist(commentItem, idSet, sigSet)
+        applyCommentAiCards(commentItem)
+        injectCommentButtons(commentItem)
+      }
     }
     if (m.type === "attributes") {
       const attrTarget =
@@ -450,6 +519,12 @@ function onMutations(
         applyAiCards(targetCard)
       }
       injectCardButtons(targetCard)
+    }
+    const targetComment = mutationTargetComment(m)
+    if (targetComment) {
+      applyBlocklist(targetComment, idSet, sigSet)
+      applyCommentAiCards(targetComment)
+      injectCommentButtons(targetComment)
     }
   }
 }
@@ -553,6 +628,7 @@ export function start(): void {
     injectBlockButtons(document, onBlock)
     injectSampleButtons(document, onSample)
     injectFlagButtons(document, onFlagHide, onFlagNormal)
+    injectCommentButtons(document)
     void chrome.runtime.sendMessage({ type: "ensureSync" }).catch(() => {})
     const observer = new MutationObserver((muts) => onMutations(muts, rules))
     observer.observe(document.body, {

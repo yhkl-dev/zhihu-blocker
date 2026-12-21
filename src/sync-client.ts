@@ -38,12 +38,19 @@ export function remoteClearBlocklist(): Promise<BlockedAuthor[]> {
   return callOp<BlockedAuthor[]>({ op: "blockClear" })
 }
 
-export function remoteAddWhitelist(sig: string): Promise<string[]> {
-  return callOp<string[]>({ op: "whitelistAdd", sig })
+export function remoteAddWhitelist(
+  sig: string,
+  preview?: string
+): Promise<string[]> {
+  return callOp<string[]>({ op: "whitelistAdd", sig, preview })
 }
 
 export function remoteRemoveWhitelist(sig: string): Promise<string[]> {
   return callOp<string[]>({ op: "whitelistRemove", sig })
+}
+
+export function remoteRemoveWhitelistKey(key: string): Promise<string[]> {
+  return callOp<string[]>({ op: "whitelistRemoveKey", key })
 }
 
 export function remoteAddSample(

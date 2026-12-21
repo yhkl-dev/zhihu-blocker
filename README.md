@@ -4,17 +4,18 @@ Plasmo (Chrome MV3) 扩展。藏掉知乎的广告、误用栏目,并可选接�
 
 ## 功能
 
-| 模块 | 说明 |
-|------|------|
-| 规则屏蔽 | 按 CSS 选择器 + 可选文本子串,分类开关:信息流广告 / 右侧推荐栏 / 左侧导航栏 / 广告位。`src/rules.ts` 单一真相,失效只改选择器 |
-| 作者黑名单 | 回答卡"屏蔽"按钮:按 `author_member_hash_id` 抓同作者,按正文签名抓同内容不同作者 |
-| AI 软广识别 | 高召回初筛(关键词/联系方式/导流/收益/夸张话术/惯犯作者信号打分)任一命中送 DeepSeek,可选全量送判;判定模型可选(默认 `deepseek-flash`,可切 `deepseek-chat`,缓存按模型名过滤);带标题、初筛信号、长文头尾与相似 few-shot;判定缓存 + 白名单;橙框(低置信)卡可 [藏了]/[正常] 闭环标注;软广/非软广按钮直接落判定/白名单;评论区命中初筛同样送判,高置信自动藏 |
-| few-shot 样本 | 回答卡"软广/非软广"按钮或 popup 手动添加,样本注入 LLM prompt 提准度 |
-| 跨端同步 | 配置、黑名单、关键词、白名单、few-shot 样本经 `chrome.storage.sync` 跟随 Chrome 账号多设备同步;API key 与判定缓存只留本地 |
-| 配置备份 | popup 导出/导入 JSON(配置/黑名单/样本/关键词/白名单;不含 API key 与判定缓存) |
-| 规则健康 | popup 按当前页类型显示每条启用规则命中数,区分命中/疑似失效/本页未出现/不适用 |
-| 布局修复 | 右侧栏藏掉后,grid/flex 容器自动展开主列居中占满(含 2026 新版知乎 flex 布局) |
-| 深色适配 | 注入按钮走 `.zb-btn` class,自动适配知乎深色主题 |
+| 模块          | 说明                                                                                                                                                                                                                                                                                                                                                           |
+| ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 规则屏蔽      | 按 CSS 选择器 + 可选文本子串,分类开关:信息流广告 / 右侧推荐栏 / 左侧导航栏 / 广告位。`src/rules.ts` 单一真相,失效只改选择器                                                                                                                                                                                                                                    |
+| 作者黑名单    | 回答卡"屏蔽"按钮:按 `author_member_hash_id` 抓同作者,按正文签名抓同内容不同作者;评论"屏蔽"按 `people:` slug 命名空间抓同评论作者;屏蔽后 5 秒内可撤销                                                                                                                                                                                                           |
+| AI 软广识别   | 高召回初筛(关键词/联系方式/导流/收益/夸张话术/惯犯作者信号打分)任一命中送 DeepSeek,可选全量送判;判定模型可选(默认 `deepseek-flash`,可切 `deepseek-chat`,缓存按模型名过滤);带标题、初筛信号、长文头尾与相似 few-shot;判定缓存 + 白名单;橙框(低置信)回答卡与评论均可 [藏了]/[正常] 闭环标注;软广/非软广按钮直接落判定/白名单;评论区命中初筛同样送判,高置信自动藏 |
+| few-shot 样本 | 回答卡"软广/非软广"按钮或 popup 手动添加,样本注入 LLM prompt 提准度                                                                                                                                                                                                                                                                                            |
+| 跨端同步      | 配置、黑名单、关键词、白名单、few-shot 样本经 `chrome.storage.sync` 跟随 Chrome 账号多设备同步;API key 与判定缓存只留本地                                                                                                                                                                                                                                      |
+| 白名单管理    | popup 展示误判白名单与正文预览(预览只存本机,不占 sync 配额),可逐条移除;旧设备/旧数据无预览时回退显示签名键                                                                                                                                                                                                                                                     |
+| 配置备份      | popup 导出/导入 JSON(配置/黑名单/样本/关键词/白名单;不含 API key 与判定缓存)                                                                                                                                                                                                                                                                                   |
+| 规则健康      | popup 按当前页类型(首页/问题页/搜索页/用户主页/文章页)显示每条启用规则命中数,区分命中/疑似失效/本页未出现/不适用                                                                                                                                                                                                                                               |
+| 布局修复      | 右侧栏藏掉后,grid/flex 容器自动展开主列居中占满(含 2026 新版知乎 flex 布局)                                                                                                                                                                                                                                                                                    |
+| 深色适配      | 注入按钮走 `.zb-btn` class,自动适配知乎深色主题                                                                                                                                                                                                                                                                                                                |
 
 ## 工作原理
 
@@ -32,31 +33,32 @@ Plasmo (Chrome MV3) 扩展。藏掉知乎的广告、误用栏目,并可选接�
 
 ## 存储布局 (chrome.storage)
 
-| Key | 区域 | 内容 |
-|-----|------|------|
-| `config` | sync | 分类开关 + AI 开关/全量送判/阈值/会话上限 |
-| `zbBlockedIndex` / `zbBlocked:<n>` | sync | 作者黑名单分页(签名哈希键,名字截断,单项 ≤ 8KB,总量预算 35KB);上限 500 |
-| `zbWhitelist` | sync | 误判白名单(签名哈希键),上限 500 |
-| `zbPatterns` | sync | 用户关键词(单项 ≤ 8KB,超限拒写并提示) |
-| `zbSamplesMeta` / `zbSamples:<gen>:<i>` | sync | few-shot 样本压缩分块快照(正文截断 600 字,不可变代际 + 清单校验,编码预算 24KB) |
-| `deepseekApiKey` | local | API key,明文,不跨设备同步 — UI 已明示 |
-| `aiJudgments` | local | 判定缓存,LRU 上限 1000,30 天过期,模型名不匹配失效 |
-| `zbDeviceId` | local | 本机 ID,写入样本清单区分本机/远端写入 |
-| `zbSamplesOwnGens` | local | 本机已写样本分块代记录,写新代前清旧代防配额叠加 |
-| `aiSamplesFp` | local | 已见样本指纹,远端样本变更时清本地判定缓存 |
-| `zbSyncMigrated` | local | 旧 local 数据一次性迁移标记 |
-| `aiCallCount` | session | 会话 LLM 调用计数,跨 SW 休眠 |
-| `aiLastError` | local | 最近一次 LLM 失败原因,popup 展示 |
+| Key                                     | 区域    | 内容                                                                           |
+| --------------------------------------- | ------- | ------------------------------------------------------------------------------ |
+| `config`                                | sync    | 分类开关 + AI 开关/全量送判/阈值/会话上限                                      |
+| `zbBlockedIndex` / `zbBlocked:<n>`      | sync    | 作者黑名单分页(签名哈希键,名字截断,单项 ≤ 8KB,总量预算 35KB);上限 500          |
+| `zbWhitelist`                           | sync    | 误判白名单(签名哈希键),上限 500                                                |
+| `zbWhitelistMeta`                       | local   | 白名单正文预览与时间戳(`key -> {p, ts}`),只用于 popup 展示,不跨设备同步        |
+| `zbPatterns`                            | sync    | 用户关键词(单项 ≤ 8KB,超限拒写并提示)                                          |
+| `zbSamplesMeta` / `zbSamples:<gen>:<i>` | sync    | few-shot 样本压缩分块快照(正文截断 600 字,不可变代际 + 清单校验,编码预算 24KB) |
+| `deepseekApiKey`                        | local   | API key,明文,不跨设备同步 — UI 已明示                                          |
+| `aiJudgments`                           | local   | 判定缓存,LRU 上限 1000,30 天过期,模型名不匹配失效                              |
+| `zbDeviceId`                            | local   | 本机 ID,写入样本清单区分本机/远端写入                                          |
+| `zbSamplesOwnGens`                      | local   | 本机已写样本分块代记录,写新代前清旧代防配额叠加                                |
+| `aiSamplesFp`                           | local   | 已见样本指纹,远端样本变更时清本地判定缓存                                      |
+| `zbSyncMigrated`                        | local   | 旧 local 数据一次性迁移标记                                                    |
+| `aiCallCount`                           | session | 会话 LLM 调用计数,跨 SW 休眠                                                   |
+| `aiLastError`                           | local   | 最近一次 LLM 失败原因,popup 展示                                               |
 
 签名(正文去空白前 256 字)不直接跨端存储,统一哈希成 `1`+53-bit base36 短键(方案版本前缀,签名规则变更可升版本)。旧版本的 local/sync 旧 key 在首次升级时由后台合并迁移并清理。
 
 ## 权限与理由
 
-| 权限 | 为什么需要 |
-|------|-----------|
-| `storage` | 保存你的配置、黑名单、AI 判定缓存、few-shot 样本和 API key;其中配置与用户数据走 `chrome.storage.sync` 随 Chrome 账号跨设备同步,API key/判定缓存走 `local`。不申请则每次打开全部重置,黑名单无法跨页面生效 |
-| `https://*.zhihu.com/*`、`https://zhihu.com/*`(host) | 唯一工作对象:在知乎页面隐藏所选模块、注入"屏蔽/标注"按钮、应用黑名单与判定结果。没有它无法碰知乎 DOM |
-| `https://api.deepseek.com/*`(host) | 仅在你开启 AI 识别并填了自己的 key 后,由后台把命中初筛的回答正文发给 DeepSeek 判定软广。不开 AI 时无任何网络请求 |
+| 权限                                                 | 为什么需要                                                                                                                                                                                               |
+| ---------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `storage`                                            | 保存你的配置、黑名单、AI 判定缓存、few-shot 样本和 API key;其中配置与用户数据走 `chrome.storage.sync` 随 Chrome 账号跨设备同步,API key/判定缓存走 `local`。不申请则每次打开全部重置,黑名单无法跨页面生效 |
+| `https://*.zhihu.com/*`、`https://zhihu.com/*`(host) | 唯一工作对象:在知乎页面隐藏所选模块、注入"屏蔽/标注"按钮、应用黑名单与判定结果。没有它无法碰知乎 DOM                                                                                                     |
+| `https://api.deepseek.com/*`(host)                   | 仅在你开启 AI 识别并填了自己的 key 后,由后台把命中初筛的回答正文发给 DeepSeek 判定软广。不开 AI 时无任何网络请求                                                                                         |
 
 不申请:通知、下载、历史、cookies、无限存储,也不需要。web 页面不可读任何扩展数据。
 
@@ -65,7 +67,7 @@ Plasmo (Chrome MV3) 扩展。藏掉知乎的广告、误用栏目,并可选接�
 ```bash
 pnpm install
 pnpm dev          # 开发模式
-pnpm test         # vitest(119 例,含 jsdom DOM 套件)
+pnpm test         # vitest(141 例,含 jsdom DOM 套件)
 pnpm test:e2e     # 构建 + Playwright 冒烟(加载扩展跑首页/问题页 fixture)
 pnpm test:e2e:live # 真实账号冒烟(需 ZHIHU_STORAGE_STATE_B64,见下)
 pnpm typecheck    # tsc --noEmit
@@ -86,10 +88,12 @@ pnpm build        # 生产构建 build/chrome-mv3-prod
 生成测试账号 storageState(不要用个人主账号;先创建上面 `zhihu-live` 环境并配置 secret):
 
 macOS 直接用已登录的 Chrome(不需要在 Playwright 里重新登录/过验证码):
+
 ```bash
 # 先用本机 Chrome 登录专用测试账号,再执行;输出 base64 到剪贴板
 node scripts/export-zhihu-state.mjs | pbcopy
 ```
+
 脚本只读取本机 Chrome 的知乎 cookies,通过 Keychain 解密后在 stdout 输出 storageState base64;stderr 只列 cookie 名称,不打印值。把剪贴板内容粘贴为 `ZHIHU_STORAGE_STATE_B64` secret。非 macOS 可自行导出 Playwright storageState JSON 后 base64。
 
 cookie 过期/被风控时 live workflow 会明确失败,重新在 Chrome 登录并覆盖 secret 即可。
@@ -110,5 +114,6 @@ cookie 过期/被风控时 live workflow 会明确失败,重新在 Chrome 登录
 - 备份导入会覆盖当前配置/黑名单/样本/关键词/白名单并清空判定缓存,不含 API key;导入前弹确认
 - 跨端同步依赖登录 Chrome 且开启扩展数据同步;无 CAS,多设备同时改同一数据集为 last-write-wins。数据受 sync 配额约束:样本超 24KB 预算时裁最旧样本,黑名单超 35KB 预算时淘汰最旧条目,关键词超 8KB 拒写并提示
 - 升级迁移后旧 local key 被清理,降级回旧版本读不到新数据
-- 评论区软广仅 AI 开启且命中初筛时送判,高置信自动藏;评论区无橙框/反馈按钮
+- 评论区作者屏蔽按 `people:` slug 存储,与回答卡 `author_member_hash_id` 不互通;评论区软广需 AI 开启且命中初筛才送判,低置信评论显示橙框/反馈按钮,高置信自动藏
+- 搜索页/用户主页侧栏规则覆盖候选类名(`.SearchSideBar`/`.Search-sideColumn`/`.Profile-sideColumn`),需按 MANUAL-TEST 在真实账号复核并收窄选择器
 - 判定缓存 30 天过期 + 模型名不匹配失效;增删 few-shot 样本或手动清空缓存时全清
