@@ -1,6 +1,6 @@
 {
   "name": "zhihu-blocker",
-  "displayName": "Zhihu blocker",
+  "displayName": " Zhihu blocker - 知乎屏蔽器",
   "version": "0.3.1",
   "description": "Hide ads and promotional modules on Zhihu, with optional AI soft-ad detection via your own DeepSeek API key.",
   "author": "kaiyang939325@gmail.com",
