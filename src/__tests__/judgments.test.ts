@@ -137,6 +137,12 @@ describe("judgments cache", () => {
     expect(Object.keys(map)).toEqual(["good"])
   })
 
+  it("自定义模型名按模型隔离缓存", async () => {
+    await saveJudgment({ ...j("q1", true), model: "qwen2.5:7b" })
+    expect((await loadJudgments("qwen2.5:7b")).q1).toBeDefined()
+    expect((await loadJudgments("deepseek-flash")).q1).toBeUndefined()
+  })
+
   it("并发 save 串行落库,不丢条目", async () => {
     const now = Date.now()
     const p1 = saveJudgment(j("a", true, now))

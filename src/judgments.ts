@@ -9,6 +9,8 @@ export const CACHE_TTL_MS = 30 * 24 * 60 * 60 * 1000
 export interface Judgment {
   /** 复用 content-sig 签名(前 256 字去空白) */
   sig: string
+  /** 正文预览,UI 识别用。旧缓存可能没有 */
+  preview?: string
   /** 作者 member_hash_id,惯犯索引用。旧条目可能缺。 */
   authorId?: string
   isAd: boolean
@@ -20,6 +22,11 @@ export interface Judgment {
   ts: number
 }
 
+// 旧缓存无预览时不要拿 reason 冒充正文预览
+export function judgmentPreview(j: Judgment): string | undefined {
+  return j.preview
+}
+
 const KEY = "aiJudgments"
 const MAX = 1000
 
@@ -29,6 +36,7 @@ function isJudgment(v: unknown, model: AiModel): v is Judgment {
   const o = v as Record<string, unknown>
   return (
     typeof o.sig === "string" &&
+    (o.preview === undefined || typeof o.preview === "string") &&
     (o.authorId === undefined || typeof o.authorId === "string") &&
     typeof o.isAd === "boolean" &&
     typeof o.confidence === "number" &&

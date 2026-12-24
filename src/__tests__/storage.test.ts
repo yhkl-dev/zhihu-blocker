@@ -23,6 +23,7 @@ describe("config", () => {
     expect(cfg.aiScanAll).toBe(false)
     expect(cfg.aiConfidence).toBe(0.8)
     expect(cfg.aiModel).toBe("deepseek-flash")
+    expect(cfg.aiBaseUrl).toBe("https://api.deepseek.com")
     expect(cfg.aiMaxCallsPerSession).toBe(200)
   })
 
@@ -43,7 +44,8 @@ describe("config", () => {
       config: {
         aiEnable: "yes",
         aiConfidence: 5,
-        aiModel: "unknown-model",
+        aiModel: 42,
+        aiBaseUrl: "not a url",
         aiMaxCallsPerSession: "many",
         "feed-ads": "true",
         unknownField: 1
@@ -53,6 +55,7 @@ describe("config", () => {
     expect(cfg.aiEnable).toBe(false)
     expect(cfg.aiConfidence).toBe(1) // 数字则 clamp
     expect(cfg.aiModel).toBe("deepseek-flash")
+    expect(cfg.aiBaseUrl).toBe("https://api.deepseek.com")
     expect(cfg.aiMaxCallsPerSession).toBe(200)
     expect(cfg["feed-ads"]).toBe(true)
   })
@@ -65,6 +68,18 @@ describe("config", () => {
   it("aiModel 可选,合法值保留", async () => {
     await chrome.storage.sync.set({ config: { aiModel: "deepseek-chat" } })
     expect((await loadConfig()).aiModel).toBe("deepseek-chat")
+  })
+
+  it("aiModel 支持本地自定义模型名", async () => {
+    await chrome.storage.sync.set({ config: { aiModel: "qwen2.5:7b" } })
+    expect((await loadConfig()).aiModel).toBe("qwen2.5:7b")
+  })
+
+  it("aiBaseUrl 可配本地地址并去尾斜杠", async () => {
+    await chrome.storage.sync.set({
+      config: { aiBaseUrl: " http://localhost:11434/v1/ " }
+    })
+    expect((await loadConfig()).aiBaseUrl).toBe("http://localhost:11434/v1")
   })
 })
 

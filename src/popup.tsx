@@ -10,7 +10,8 @@ import {
   RuleHealthSection,
   SamplesSection,
   StatsLine,
-  ThresholdSection
+  ThresholdSection,
+  WhitelistSection
 } from "~src/popup/sections"
 
 function IndexPopup() {
@@ -23,15 +24,16 @@ function IndexPopup() {
       <h2 style={{ margin: 0, marginBottom: 12 }}>知乎屏蔽</h2>
       <CategorySection config={config} setValue={setValue} />
       <h3 style={{ margin: "0 0 8px", fontSize: 14, color: "#646464" }}>
-        AI 软广识别(DeepSeek)
+        AI 软广识别(DeepSeek / 本地模型)
       </h3>
       <AiToggleSection config={config} setValue={setValue} />
       <PatternsSection />
-      <ApiKeySection />
+      <ApiKeySection baseUrl={config.aiBaseUrl} />
       <ThresholdSection config={config} setValue={setValue} />
       <StatsLine aiEnable={config.aiEnable} />
       <RuleHealthSection />
       <AiJudgmentsSection aiModel={config.aiModel} />
+      <WhitelistSection />
       <SamplesSection />
       <BlocklistSection />
       <BackupSection />

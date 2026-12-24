@@ -1,8 +1,15 @@
 import { useState } from "react"
 
-import { AI_MODELS, type AiModel } from "~src/ai-model"
+import {
+  AI_MODELS,
+  DEFAULT_AI_BASE_URL,
+  isLocalAiBaseUrl,
+  type AiModel
+} from "~src/ai-model"
 import { exportBackupText } from "~src/backup"
 import { PAGE_LABELS } from "~src/health"
+import { judgmentPreview } from "~src/judgments"
+import { ensureOriginPermission } from "~src/origin"
 import {
   useAdJudgments,
   useApiKey,
@@ -10,7 +17,8 @@ import {
   usePatterns,
   useRuleHealth,
   useSamples,
-  useStats
+  useStats,
+  useWhitelistEntries
 } from "~src/popup/hooks"
 import { CATEGORIES } from "~src/rules"
 import type { Sample } from "~src/samples"
@@ -54,6 +62,23 @@ export function AiToggleSection({
   config: Config
   setValue: <K extends keyof Config>(id: K, value: Config[K]) => void
 }) {
+  const [baseDraft, setBaseDraft] = useState<string | null>(null)
+  const [modelDraft, setModelDraft] = useState<string | null>(null)
+
+  function commitBase(): void {
+    if (baseDraft !== null && baseDraft !== config.aiBaseUrl) {
+      setValue("aiBaseUrl", baseDraft)
+    }
+    setBaseDraft(null)
+  }
+
+  function commitModel(): void {
+    if (modelDraft !== null && modelDraft !== config.aiModel) {
+      setValue("aiModel", modelDraft)
+    }
+    setModelDraft(null)
+  }
+
   return (
     <div style={{ marginBottom: 8 }}>
       <label
@@ -71,9 +96,39 @@ export function AiToggleSection({
         启用 AI 自动识别
       </label>
       <div style={{ fontSize: 11, color: "#8590a6", marginTop: 4 }}>
-        关键词/话术/惯犯任一命中才送云端 LLM。回答正文发往你自己的 DeepSeek
-        key。
+        关键词/话术/惯犯任一命中才送 LLM。默认 DeepSeek;可填本地 OpenAI
+        兼容服务地址(如 Ollama http://localhost:11434/v1)。
       </div>
+      <label
+        htmlFor="ai-base-url"
+        style={{
+          display: "flex",
+          alignItems: "center",
+          gap: 8,
+          padding: "4px 0",
+          fontSize: 12
+        }}>
+        服务地址
+        <input
+          id="ai-base-url"
+          type="text"
+          value={baseDraft ?? config.aiBaseUrl}
+          onChange={(e) => setBaseDraft(e.target.value)}
+          onBlur={commitBase}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") commitBase()
+          }}
+          placeholder={DEFAULT_AI_BASE_URL}
+          style={{
+            flex: 1,
+            minWidth: 0,
+            padding: "2px 6px",
+            fontSize: 12,
+            border: "1px solid #ebebeb",
+            borderRadius: 4
+          }}
+        />
+      </label>
       <label
         htmlFor="ai-model"
         style={{
@@ -84,22 +139,31 @@ export function AiToggleSection({
           fontSize: 12
         }}>
         判定模型
-        <select
+        <input
           id="ai-model"
-          value={config.aiModel}
-          onChange={(e) => setValue("aiModel", e.target.value as AiModel)}
+          type="text"
+          list="ai-model-presets"
+          value={modelDraft ?? config.aiModel}
+          onChange={(e) => setModelDraft(e.target.value)}
+          onBlur={commitModel}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") commitModel()
+          }}
+          placeholder="deepseek-flash / 本地模型名"
           style={{
+            flex: 1,
+            minWidth: 0,
             padding: "2px 6px",
             fontSize: 12,
             border: "1px solid #ebebeb",
             borderRadius: 4
-          }}>
+          }}
+        />
+        <datalist id="ai-model-presets">
           {AI_MODELS.map((m) => (
-            <option key={m} value={m}>
-              {m}
-            </option>
+            <option key={m} value={m} />
           ))}
-        </select>
+        </datalist>
       </label>
       <label
         style={{
@@ -218,7 +282,11 @@ export function PatternsSection() {
   )
 }
 
-export function ApiKeySection() {
+export function ApiKeySection({
+  baseUrl = DEFAULT_AI_BASE_URL
+}: {
+  baseUrl?: string
+}) {
   const { key, saved, save } = useApiKey()
   // 本地草稿,失焦或回车才落库:避免每键一次 storage.local.set
   const [draft, setDraft] = useState<string | null>(null)
@@ -235,16 +303,21 @@ export function ApiKeySection() {
 
   async function testKey(): Promise<void> {
     const value = (draft ?? key).trim()
-    if (!value) {
+    if (!value && !isLocalAiBaseUrl(baseUrl)) {
       setTestResult({ ok: false, message: "请先填写 API key" })
       return
     }
     setTesting(true)
     setTestResult(null)
     try {
+      if (!(await ensureOriginPermission(baseUrl))) {
+        setTestResult({ ok: false, message: "未授权访问该服务地址" })
+        return
+      }
       const resp = (await chrome.runtime.sendMessage({
         type: "testApiKey",
-        apiKey: value
+        apiKey: value,
+        baseUrl
       })) as { ok?: unknown; message?: unknown } | undefined
       if (
         resp &&
@@ -284,7 +357,7 @@ export function ApiKeySection() {
           onKeyDown={(e) => {
             if (e.key === "Enter") commit()
           }}
-          placeholder="sk-..."
+          placeholder="sk-...(本地模型可留空)"
           style={{
             flex: 1,
             minWidth: 0,
@@ -526,7 +599,7 @@ export function AiJudgmentsSection({ aiModel }: { aiModel: AiModel }) {
               </span>
               <button
                 type="button"
-                onClick={() => markWhitelist(j.sig)}
+                onClick={() => markWhitelist(j.sig, judgmentPreview(j))}
                 style={{
                   color: "#f53f3f",
                   background: "transparent",
@@ -536,6 +609,68 @@ export function AiJudgmentsSection({ aiModel }: { aiModel: AiModel }) {
                   whiteSpace: "nowrap"
                 }}>
                 误判
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+    </>
+  )
+}
+
+export function WhitelistSection() {
+  const { entries, remove, error } = useWhitelistEntries()
+
+  return (
+    <>
+      <h3 style={{ margin: "0 0 8px", fontSize: 14, color: "#646464" }}>
+        误判白名单（{entries.length}）
+      </h3>
+      {error && (
+        <div style={{ color: "#f53f3f", fontSize: 12, marginBottom: 8 }}>
+          {error}
+        </div>
+      )}
+      {entries.length === 0 ? (
+        <div style={{ color: "#8590a6", fontSize: 12, marginBottom: 12 }}>
+          空。橙框卡点“正常”或 AI 判定列表点“误判”后出现在这里。
+        </div>
+      ) : (
+        <div style={{ maxHeight: 180, overflowY: "auto", marginBottom: 12 }}>
+          {entries.map((e) => (
+            <div
+              key={e.key}
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "flex-start",
+                gap: 8,
+                padding: "4px 0",
+                fontSize: 12,
+                borderBottom: "1px solid #f5f5f5"
+              }}>
+              <span
+                style={{
+                  flex: 1,
+                  color: e.preview ? "#333" : "#8590a6",
+                  overflow: "hidden",
+                  textOverflow: "ellipsis",
+                  whiteSpace: "nowrap"
+                }}>
+                {e.preview || e.key}
+              </span>
+              <button
+                type="button"
+                onClick={() => remove(e.key)}
+                style={{
+                  color: "#f53f3f",
+                  background: "transparent",
+                  border: "none",
+                  cursor: "pointer",
+                  fontSize: 12,
+                  whiteSpace: "nowrap"
+                }}>
+                移除
               </button>
             </div>
           ))}

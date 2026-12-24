@@ -1,4 +1,10 @@
-import { DEFAULT_AI_MODEL, isAiModel, type AiModel } from "~src/ai-model"
+import {
+  DEFAULT_AI_BASE_URL,
+  DEFAULT_AI_MODEL,
+  isAiModel,
+  normalizeAiBaseUrl,
+  type AiModel
+} from "~src/ai-model"
 import { CATEGORIES, type Category } from "~src/rules"
 import { PATTERNS_KEY } from "~src/sync-keys"
 import { storageItemBytes, WriteQueue } from "~src/sync-util"
@@ -14,8 +20,10 @@ export type Config = Record<Category, boolean> & {
   aiScanAll: boolean
   /** AI 判定藏的置信阈值 0..1 */
   aiConfidence: number
-  /** 判定使用的 DeepSeek 模型 */
+  /** 判定使用的模型(DeepSeek 预设或本地模型名) */
   aiModel: AiModel
+  /** OpenAI 兼容服务地址;本地模型填 http://localhost:11434/v1 之类 */
+  aiBaseUrl: string
   /** 单会话 LLM 调用上限,防成本爆炸 */
   aiMaxCallsPerSession: number
 }
@@ -32,7 +40,13 @@ export function sanitizeConfig(raw: unknown): Partial<Config> {
   }
   if (typeof o.aiEnable === "boolean") out.aiEnable = o.aiEnable
   if (typeof o.aiScanAll === "boolean") out.aiScanAll = o.aiScanAll
-  if (isAiModel(o.aiModel)) out.aiModel = o.aiModel
+  if (isAiModel(o.aiModel)) out.aiModel = o.aiModel.trim()
+  if (typeof o.aiBaseUrl === "string") {
+    const base = normalizeAiBaseUrl(o.aiBaseUrl)
+    if (/^https?:\/\/[^\s]+$/i.test(base) && base.length <= 300) {
+      out.aiBaseUrl = base
+    }
+  }
   if (typeof o.aiConfidence === "number" && Number.isFinite(o.aiConfidence)) {
     out.aiConfidence = Math.max(0, Math.min(1, o.aiConfidence))
   }
@@ -66,6 +80,7 @@ export function defaultConfig(): Config {
     aiScanAll: false,
     aiConfidence: 0.8,
     aiModel: DEFAULT_AI_MODEL,
+    aiBaseUrl: DEFAULT_AI_BASE_URL,
     aiMaxCallsPerSession: 200
   }
 }

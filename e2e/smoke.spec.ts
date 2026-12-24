@@ -10,7 +10,7 @@ import {
   type Worker
 } from "@playwright/test"
 
-import { HOME_HTML, QUESTION_HTML } from "./fixtures"
+import { HOME_HTML, PROFILE_HTML, QUESTION_HTML, SEARCH_HTML } from "./fixtures"
 
 const extensionPath = path.resolve(process.cwd(), "build/chrome-mv3-prod")
 
@@ -48,7 +48,11 @@ async function launchWithExtension(
     const url = new URL(route.request().url())
     const body = url.pathname.startsWith("/question/")
       ? QUESTION_HTML
-      : HOME_HTML
+      : url.pathname.startsWith("/search")
+        ? SEARCH_HTML
+        : url.pathname.startsWith("/people/")
+          ? PROFILE_HTML
+          : HOME_HTML
     await route.fulfill({
       status: 200,
       contentType: "text/html; charset=utf-8",
@@ -235,7 +239,7 @@ test("问题页:侧栏藏掉、主列占满、规则健康标问题页", async (
     expect(byId["home-sidebar"].status).toBe("ok")
     expect(byId["feed-ad-card"].status).toBe("not-applicable")
 
-    // 屏蔽按钮经后台写 sync 黑名单后立即隐藏卡片
+    // 屏蔽按钮经后台写 sync 黑名单后立即隐藏卡片,并弹撤销 toast
     await page
       .locator(".ContentItem-actions .zb-btn", { hasText: "屏蔽" })
       .click()
@@ -243,7 +247,154 @@ test("问题页:侧栏藏掉、主列占满、规则健康标问题页", async (
       "data-zhihu-blocker-author-blocked",
       "1"
     )
+    await expect(page.locator(".zb-toast")).toContainText("已屏蔽 问题页作者")
     expect(health.rules.some((r) => r.status === "missing")).toBe(false)
+
+    // 撤销:卡片恢复、黑名单清空
+    await page.locator(".zb-toast-undo").click()
+    await expect(page.locator(".ContentItem")).not.toHaveAttribute(
+      "data-zhihu-blocker-author-blocked",
+      "1"
+    )
+    await expect(page.locator(".zb-toast")).toHaveCount(0)
+    const indices = await fx.worker.evaluate(async () => {
+      const r = await chrome.storage.sync.get("zbBlockedIndex")
+      return r.zbBlockedIndex
+    })
+    expect(indices).toEqual([])
+  } finally {
+    await closeFixture(fx)
+  }
+})
+
+test("评论:屏蔽作者、橙框反馈、白名单预览与撤销 toast", async () => {
+  const fx = await launchWithExtension()
+  try {
+    const page = await fx.context.newPage()
+    await page.goto("https://www.zhihu.com/question/123456")
+    const commentItem = page.locator('.CommentItemV2[data-id="c1"]')
+    const content = commentItem.locator(".CommentContent")
+    await expect(commentItem.locator(".zb-btn")).toHaveCount(1)
+    // 按钮挂正文外,正文签名不受注入影响
+    await expect(content.locator("button")).toHaveCount(0)
+
+    // 预置低置信判定:AI 橙框 + [藏了]/[正常]
+    await fx.worker.evaluate(async () => {
+      const sig = "加我微信领资料"
+      const ts = Date.now()
+      await chrome.storage.local.set({
+        aiJudgments: {
+          [sig]: {
+            sig,
+            preview: sig,
+            authorId: "commenter1",
+            isAd: true,
+            confidence: 0.5,
+            reason: "疑似导流",
+            model: "deepseek-flash",
+            ts
+          }
+        }
+      })
+      await chrome.storage.sync.set({
+        config: { aiEnable: true, aiConfidence: 0.8 }
+      })
+    })
+    await expect(commentItem).toHaveAttribute(
+      "data-zhihu-blocker-ai-flagged",
+      "1"
+    )
+    await expect(commentItem.locator(".zb-btn-ok")).toHaveCount(1)
+    await expect(content.locator("button")).toHaveCount(0)
+
+    // [正常] 落白名单 + 本地预览
+    await commentItem.locator(".zb-btn-ok").click()
+    await expect(commentItem).not.toHaveAttribute(
+      "data-zhihu-blocker-ai-flagged",
+      "1"
+    )
+    await expect
+      .poll(async () => {
+        const r = (await fx.worker.evaluate(async () => {
+          const sync = await chrome.storage.sync.get("zbWhitelist")
+          const local = await chrome.storage.local.get("zbWhitelistMeta")
+          return { wl: sync.zbWhitelist, meta: local.zbWhitelistMeta }
+        })) as { wl?: unknown[] }
+        return r.wl?.length ?? 0
+      })
+      .toBe(1)
+    const wl = (await fx.worker.evaluate(async () => {
+      const sync = await chrome.storage.sync.get("zbWhitelist")
+      const local = await chrome.storage.local.get("zbWhitelistMeta")
+      return { key: sync.zbWhitelist[0], meta: local.zbWhitelistMeta }
+    })) as {
+      key: string
+      meta: Record<string, { p: string }>
+    }
+    expect(wl.meta[wl.key].p).toBe("加我微信领资料")
+
+    // 评论“屏蔽”:按 people: 命名空间写入黑名单,可撤销
+    await commentItem.locator(".zb-btn", { hasText: "屏蔽" }).click()
+    await expect(commentItem).toHaveAttribute(
+      "data-zhihu-blocker-author-blocked",
+      "1"
+    )
+    await expect(page.locator(".zb-toast")).toContainText("已屏蔽 评论者")
+    const blocked = await fx.worker.evaluate(async () => {
+      const idx = await chrome.storage.sync.get("zbBlockedIndex")
+      const page0 = await chrome.storage.sync.get("zbBlocked:0")
+      return { idx: idx.zbBlockedIndex, page0: page0["zbBlocked:0"] }
+    })
+    expect(blocked.idx).toEqual([0])
+    expect(blocked.page0).toEqual([["people:commenter1", "评论者"]])
+
+    await page.locator(".zb-toast-undo").click()
+    await expect(commentItem).not.toHaveAttribute(
+      "data-zhihu-blocker-author-blocked",
+      "1"
+    )
+    await expect(page.locator(".zb-toast")).toHaveCount(0)
+  } finally {
+    await closeFixture(fx)
+  }
+})
+
+test("搜索页/用户主页:侧栏隐藏、规则健康覆盖", async () => {
+  const fx = await launchWithExtension()
+  try {
+    const page = await fx.context.newPage()
+    await page.goto("https://www.zhihu.com/search?q=test")
+    await expect(page.locator(".SearchSideBar")).toHaveAttribute(
+      "data-zhihu-blocker-hidden",
+      "1"
+    )
+    const searchHealth = await ruleHealth(fx.worker)
+    expect(searchHealth.pageKind).toBe("search")
+    const searchById = Object.fromEntries(
+      searchHealth.rules.map((r) => [r.id, r])
+    )
+    expect(searchById["home-sidebar"]).toMatchObject({
+      status: "ok",
+      hits: 1
+    })
+    expect(searchById["trending-search"]).toMatchObject({ status: "ok" })
+    expect(searchHealth.rules.some((r) => r.status === "missing")).toBe(false)
+
+    await page.goto("https://www.zhihu.com/people/tester")
+    await expect(page.locator(".Profile-sideColumn")).toHaveAttribute(
+      "data-zhihu-blocker-hidden",
+      "1"
+    )
+    const profileHealth = await ruleHealth(fx.worker)
+    expect(profileHealth.pageKind).toBe("profile")
+    const profileById = Object.fromEntries(
+      profileHealth.rules.map((r) => [r.id, r])
+    )
+    expect(profileById["home-sidebar"]).toMatchObject({
+      status: "ok",
+      hits: 1
+    })
+    expect(profileHealth.rules.some((r) => r.status === "missing")).toBe(false)
   } finally {
     await closeFixture(fx)
   }

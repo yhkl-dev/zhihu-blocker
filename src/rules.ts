@@ -79,10 +79,11 @@ export const RULES: ReadonlyArray<Rule> = [
   {
     id: "home-sidebar",
     // TShape 宽屏布局的右侧栏是 aside[data-tshape-right-sidebar],不一定带旧 data-za 属性
+    // 搜索页/用户主页的旧版侧栏类名一并覆盖;实测后只保留命中的选择器
     selector:
-      '[data-za-detail-view-path-module="RightSideBar"], [data-tshape-right-sidebar]',
+      '[data-za-detail-view-path-module="RightSideBar"], [data-tshape-right-sidebar], .SearchSideBar, .Search-sideColumn, .Profile-sideColumn',
     category: "sidebar",
-    label: "首页右侧栏"
+    label: "右侧推荐栏"
   },
   {
     id: "creator-center",

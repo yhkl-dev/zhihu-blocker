@@ -10,15 +10,21 @@ import {
   type BlockedAuthorInput
 } from "~src/blocklist"
 import { addSample, removeSample, type Sample } from "~src/samples"
+import { isSigKey } from "~src/sig-key"
 import { loadPatterns, savePatterns } from "~src/storage"
-import { addWhitelist, removeWhitelist } from "~src/whitelist"
+import {
+  addWhitelist,
+  removeWhitelist,
+  removeWhitelistByKey
+} from "~src/whitelist"
 
 export type SyncOp =
   | { op: "blockAdd"; author: BlockedAuthorInput }
   | { op: "blockRemove"; id: string }
   | { op: "blockClear" }
-  | { op: "whitelistAdd"; sig: string }
+  | { op: "whitelistAdd"; sig: string; preview?: string }
   | { op: "whitelistRemove"; sig: string }
+  | { op: "whitelistRemoveKey"; key: string }
   | { op: "sampleAdd"; text: string; label: Sample["label"]; note?: string }
   | { op: "sampleRemove"; id: string }
   | { op: "patternsSave"; list: string[] }
@@ -50,8 +56,15 @@ export function isSyncOpMessage(m: unknown): m is SyncOpMessage {
     case "blockClear":
       return true
     case "whitelistAdd":
+      return (
+        typeof m.sig === "string" &&
+        (m.preview === undefined ||
+          (typeof m.preview === "string" && m.preview.length <= 500))
+      )
     case "whitelistRemove":
       return typeof m.sig === "string"
+    case "whitelistRemoveKey":
+      return isSigKey(m.key)
     case "sampleAdd":
       return (
         typeof m.text === "string" &&
@@ -76,9 +89,11 @@ export async function runSyncOp(msg: SyncOpMessage): Promise<unknown> {
     case "blockClear":
       return clearBlocklist()
     case "whitelistAdd":
-      return addWhitelist(msg.sig)
+      return addWhitelist(msg.sig, msg.preview)
     case "whitelistRemove":
       return removeWhitelist(msg.sig)
+    case "whitelistRemoveKey":
+      return removeWhitelistByKey(msg.key)
     case "sampleAdd":
       return addSample(msg.text, msg.label, msg.note)
     case "sampleRemove":

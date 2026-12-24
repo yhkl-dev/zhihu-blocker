@@ -1,11 +1,16 @@
-// DeepSeek 调用纯函数。OpenAI 兼容。
+// LLM 调用纯函数。OpenAI 兼容(DeepSeek / 本地 Ollama 等)。
 // 仅 background service worker 调用:避免 content script 跨域 + key 暴露页面上下文。
-import { DEFAULT_AI_MODEL, type AiModel } from "~src/ai-model"
+import {
+  DEFAULT_AI_BASE_URL,
+  DEFAULT_AI_MODEL,
+  isLocalAiBaseUrl,
+  normalizeAiBaseUrl,
+  type AiModel
+} from "~src/ai-model"
 import type { Judgment } from "~src/judgments"
+import { clipPreview } from "~src/preview"
 import { MAX_SAMPLE_TEXT, type Sample } from "~src/samples"
 
-const ENDPOINT = "https://api.deepseek.com/chat/completions"
-const MODELS_ENDPOINT = "https://api.deepseek.com/models"
 const MAX_INPUT = 4000
 const SAMPLE_PER_LABEL = 8
 const TIMEOUT_MS = 10000
@@ -86,6 +91,32 @@ interface LlmResponse {
   reason: string
 }
 
+function apiUrl(baseUrl: string, path: string): string {
+  let base = normalizeAiBaseUrl(baseUrl) || DEFAULT_AI_BASE_URL
+  try {
+    const url = new URL(base)
+    if (url.pathname === "" || url.pathname === "/") base = `${base}/v1`
+  } catch {
+    // 非法地址留给 fetch 报错
+  }
+  return `${base}${path}`
+}
+
+// 本地小模型常带 markdown 围栏或前后说明,尽量提取 JSON 对象
+function parseContentJson(raw: string): unknown {
+  const trimmed = raw.trim()
+  try {
+    return JSON.parse(trimmed)
+  } catch {
+    const start = trimmed.indexOf("{")
+    const end = trimmed.lastIndexOf("}")
+    if (start >= 0 && end > start) {
+      return JSON.parse(trimmed.slice(start, end + 1))
+    }
+    throw new Error("bad response")
+  }
+}
+
 export async function judgeAd(
   sig: string,
   authorId: string,
@@ -94,13 +125,18 @@ export async function judgeAd(
   apiKey: string,
   samples: Sample[],
   context: JudgeContext = {},
-  model: AiModel = DEFAULT_AI_MODEL
+  model: AiModel = DEFAULT_AI_MODEL,
+  baseUrl: string = DEFAULT_AI_BASE_URL
 ): Promise<Judgment> {
   const ts = Date.now()
-  if (!apiKey) {
+  const preview = clipPreview(text)
+  const apiBase = normalizeAiBaseUrl(baseUrl) || DEFAULT_AI_BASE_URL
+  const local = isLocalAiBaseUrl(apiBase)
+  if (!apiKey && !local) {
     return {
       sig,
       authorId,
+      preview,
       isAd: false,
       confidence: 0,
       reason: "no api key",
@@ -120,14 +156,16 @@ export async function judgeAd(
   ].filter((line) => line !== "")
   const user = lines.join("\n")
   const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS)
+  const timeoutMs = local ? 60_000 : TIMEOUT_MS
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
   try {
-    const res = await fetch(ENDPOINT, {
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json"
+    }
+    if (apiKey) headers.Authorization = `Bearer ${apiKey}`
+    const res = await fetch(apiUrl(apiBase, "/chat/completions"), {
       method: "POST",
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        "Content-Type": "application/json"
-      },
+      headers,
       body: JSON.stringify({
         model,
         messages: [
@@ -136,7 +174,7 @@ export async function judgeAd(
         ],
         response_format: { type: "json_object" },
         temperature: 0,
-        max_tokens: 200
+        max_tokens: local ? 400 : 200
       }),
       signal: controller.signal
     })
@@ -144,6 +182,7 @@ export async function judgeAd(
       return {
         sig,
         authorId,
+        preview,
         isAd: false,
         confidence: 0,
         reason: `http ${res.status}`,
@@ -155,7 +194,7 @@ export async function judgeAd(
       choices?: { message?: { content?: string } }[]
     }
     const raw = data.choices?.[0]?.message?.content ?? "{}"
-    const parsedRaw: unknown = JSON.parse(raw)
+    const parsedRaw: unknown = parseContentJson(raw)
     if (typeof parsedRaw !== "object" || parsedRaw === null) {
       throw new Error("bad response")
     }
@@ -163,6 +202,7 @@ export async function judgeAd(
     return {
       sig,
       authorId,
+      preview,
       isAd: parsed.isAd === true,
       confidence: clamp(parsed.confidence),
       reason: typeof parsed.reason === "string" ? parsed.reason : "",
@@ -173,6 +213,7 @@ export async function judgeAd(
     return {
       sig,
       authorId,
+      preview,
       isAd: false,
       confidence: 0,
       reason: e instanceof Error ? e.message : "fetch error",
@@ -190,18 +231,27 @@ export interface KeyTestResult {
 }
 
 // 用 /models 验证 key 有效性,不产生生成 token 费用
-export async function testApiKey(apiKey: string): Promise<KeyTestResult> {
+export async function testApiKey(
+  apiKey: string,
+  baseUrl: string = DEFAULT_AI_BASE_URL
+): Promise<KeyTestResult> {
   const key = apiKey.trim()
-  if (!key) return { ok: false, message: "请先填写 API key" }
+  const apiBase = normalizeAiBaseUrl(baseUrl) || DEFAULT_AI_BASE_URL
+  const local = isLocalAiBaseUrl(apiBase)
+  if (!key && !local) return { ok: false, message: "请先填写 API key" }
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), TIMEOUT_MS)
   try {
-    const res = await fetch(MODELS_ENDPOINT, {
+    const headers: Record<string, string> = {}
+    if (key) headers.Authorization = `Bearer ${key}`
+    const res = await fetch(apiUrl(apiBase, "/models"), {
       method: "GET",
-      headers: { Authorization: `Bearer ${key}` },
+      headers,
       signal: controller.signal
     })
-    if (res.ok) return { ok: true, message: "Key 可用" }
+    if (res.ok) {
+      return { ok: true, message: local && !key ? "本地服务可用" : "Key 可用" }
+    }
     if (res.status === 401 || res.status === 403) {
       return { ok: false, message: `认证失败(http ${res.status})` }
     }

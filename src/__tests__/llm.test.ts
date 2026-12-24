@@ -61,6 +61,71 @@ describe("judgeAd", () => {
     expect(j.model).toBe("deepseek-chat")
   })
 
+  it("本地 OpenAI 兼容服务无 key 也可调用且不带 Authorization", async () => {
+    const fn = stubFetch({
+      content: '{"isAd":false,"confidence":0.9,"reason":"正常"}'
+    })
+    const j = await judgeAd(
+      "s",
+      "a",
+      "正文",
+      "作者",
+      "",
+      [],
+      {},
+      "qwen2.5:7b",
+      "http://localhost:11434/v1/"
+    )
+    expect(fn).toHaveBeenCalledTimes(1)
+    const [url, init] = fn.mock.calls[0]
+    expect(url).toBe("http://localhost:11434/v1/chat/completions")
+    expect(
+      (init.headers as Record<string, string>).Authorization
+    ).toBeUndefined()
+    const body = JSON.parse((init as { body: string }).body)
+    expect(body.model).toBe("qwen2.5:7b")
+    expect(j.isAd).toBe(false)
+    expect(j.confidence).toBe(0.9)
+    expect(j.model).toBe("qwen2.5:7b")
+  })
+
+  it("服务地址只填主机时自动补 /v1", async () => {
+    const fn = stubFetch({
+      content: '{"isAd":false,"confidence":0.9,"reason":"正常"}'
+    })
+    await judgeAd(
+      "s",
+      "a",
+      "正文",
+      "作者",
+      "k",
+      [],
+      {},
+      "qwen2.5:7b",
+      "http://127.0.0.1:8080"
+    )
+    expect(fn.mock.calls[0][0]).toBe(
+      "http://127.0.0.1:8080/v1/chat/completions"
+    )
+  })
+
+  it("非本地地址无 key 仍不请求", async () => {
+    const fn = stubFetch({})
+    const j = await judgeAd(
+      "s",
+      "a",
+      "正文",
+      "作者",
+      "",
+      [],
+      {},
+      "deepseek-flash",
+      "https://api.deepseek.com"
+    )
+    expect(j.reason).toBe("no api key")
+    expect(fn).not.toHaveBeenCalled()
+  })
+
   it("confidence 越界 clamp 到 0..1", async () => {
     stubFetch({ content: '{"isAd":true,"confidence":1.7,"reason":"x"}' })
     expect((await judgeAd("s", "a", "t", "n", "k", [])).confidence).toBe(1)
@@ -82,6 +147,27 @@ describe("judgeAd", () => {
     expect(j.isAd).toBe(false)
     expect(j.confidence).toBe(0)
     expect(j.reason).toBeTruthy()
+  })
+
+  it("本地模型输出带 markdown 围栏/说明时仍能提取 JSON", async () => {
+    stubFetch({
+      content:
+        '判定如下:\n```json\n{"isAd":true,"confidence":0.85,"reason":"导流"}\n```\n以上'
+    })
+    const j = await judgeAd(
+      "s",
+      "a",
+      "t",
+      "n",
+      "",
+      [],
+      {},
+      "qwen2.5:7b",
+      "http://localhost:11434/v1"
+    )
+    expect(j.isAd).toBe(true)
+    expect(j.confidence).toBe(0.85)
+    expect(j.reason).toBe("导流")
   })
 
   it("HTTP 非 200 记状态码", async () => {
@@ -162,6 +248,28 @@ describe("testApiKey", () => {
     expect(url).toContain("/models")
     expect((init?.headers as Record<string, string>).Authorization).toBe(
       "Bearer sk-test"
+    )
+  })
+
+  it("本地服务空 key 可测试且不带 Authorization", async () => {
+    const fn = stubFetch({})
+    const result = await testApiKey("", "http://127.0.0.1:1234/v1")
+    expect(result.ok).toBe(true)
+    expect(result.message).toBe("本地服务可用")
+    const [url, init] = fn.mock.calls[0]
+    expect(url).toBe("http://127.0.0.1:1234/v1/models")
+    expect(
+      (init?.headers as Record<string, string>).Authorization
+    ).toBeUndefined()
+  })
+
+  it("本地服务带 key 仍发送 Bearer", async () => {
+    const fn = stubFetch({})
+    const result = await testApiKey("local-key", "http://localhost:11434/v1")
+    expect(result.ok).toBe(true)
+    const [, init] = fn.mock.calls[0]
+    expect((init?.headers as Record<string, string>).Authorization).toBe(
+      "Bearer local-key"
     )
   })
 

@@ -3,12 +3,7 @@
 import { RULES, type Rule } from "~src/rules"
 
 export type PageKind =
-  | "home"
-  | "question"
-  | "search"
-  | "profile"
-  | "article"
-  | "other"
+  "home" | "question" | "search" | "profile" | "article" | "other"
 
 export const PAGE_LABELS: Record<PageKind, string> = {
   home: "首页",
@@ -20,11 +15,7 @@ export const PAGE_LABELS: Record<PageKind, string> = {
 }
 
 export type RuleHealthStatus =
-  | "ok"
-  | "missing"
-  | "empty"
-  | "not-applicable"
-  | "disabled"
+  "ok" | "missing" | "empty" | "not-applicable" | "disabled"
 
 export interface RuleHealth {
   id: string
@@ -77,6 +68,14 @@ const PAGE_EXPECTATIONS: Partial<
     "question-sidebar": "required",
     "home-sidebar": "required",
     "creator-center": "required",
+    "trending-search": "optional"
+  },
+  search: {
+    "home-sidebar": "required",
+    "trending-search": "optional"
+  },
+  profile: {
+    "home-sidebar": "required",
     "trending-search": "optional"
   }
 }

@@ -102,5 +102,44 @@ export const QUESTION_HTML = `<!doctype html>
       <div class="HotSearchCard">大家都在搜</div>
     </div>
   </div>
+  <div class="CommentList">
+    <div class="CommentItemV2" data-id="c1">
+      <a href="https://www.zhihu.com/people/commenter1">评论者</a>
+      <div class="CommentItemV2-content">
+        <div class="CommentContent">加我微信领资料</div>
+      </div>
+    </div>
+  </div>
+</body>
+</html>`
+
+export const SEARCH_HTML = `<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"></head>
+<body>
+  <div class="SearchPage">
+    <div class="Search-main">
+      <div class="Card TopstoryItem">搜索结果</div>
+    </div>
+    <aside class="SearchSideBar">
+      <div class="HotSearchCard">大家都在搜</div>
+    </aside>
+  </div>
+</body>
+</html>`
+
+export const PROFILE_HTML = `<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"></head>
+<body>
+  <div class="Profile">
+    <div class="Profile-main">
+      <div class="Card">用户回答</div>
+    </div>
+    <div class="Profile-sideColumn">
+      <div class="Card">推荐关注</div>
+      <div class="HotSearchCard">大家都在搜</div>
+    </div>
+  </div>
 </body>
 </html>`

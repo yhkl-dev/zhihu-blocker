@@ -96,9 +96,16 @@ export function findAuthorCards(root: ParentNode): AuthorCard[] {
 }
 
 export const COMMENT_CONTENT_SELECTOR = ".CommentContent"
+const COMMENT_AUTHOR_PREFIX = "people:"
+
+// 评论作者 id 用 /people/ slug,与回答卡的 author_member_hash_id 不同命名空间
+export function commentAuthorKey(slug: string): string {
+  return slug === "" ? "" : `${COMMENT_AUTHOR_PREFIX}${slug}`
+}
 
 export interface CommentCard {
   item: Element
+  content: Element
   authorId: string
   name: string
   text: string
@@ -137,7 +144,7 @@ export function findCommentCards(root: ParentNode): CommentCard[] {
     const text = (content.textContent ?? "").trim()
     if (!text) continue
     const { id, name } = parseCommentAuthor(item)
-    out.push({ item, authorId: id, name, text })
+    out.push({ item, content, authorId: id, name, text })
   }
   return out
 }
