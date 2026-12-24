@@ -1,10 +1,28 @@
-// DeepSeek 判定模型可选列表与默认值。
+// 判定模型与 OpenAI 兼容服务地址。本地模型填 Ollama/LM Studio 等 /v1 地址。
 export const AI_MODELS = ["deepseek-flash", "deepseek-chat"] as const
+export type AiModel = string
 
-export type AiModel = (typeof AI_MODELS)[number]
+export const DEFAULT_AI_MODEL: AiModel = AI_MODELS[0]
+export const DEFAULT_AI_BASE_URL = "https://api.deepseek.com"
 
-export const DEFAULT_AI_MODEL: AiModel = "deepseek-flash"
+export function normalizeAiBaseUrl(raw: string): string {
+  return raw.trim().replace(/\/+$/, "")
+}
+
+export function isLocalAiBaseUrl(raw: string): boolean {
+  try {
+    const host = new URL(raw).hostname.toLowerCase()
+    return (
+      host === "localhost" ||
+      host === "127.0.0.1" ||
+      host === "::1" ||
+      host === "[::1]"
+    )
+  } catch {
+    return false
+  }
+}
 
 export function isAiModel(v: unknown): v is AiModel {
-  return typeof v === "string" && (AI_MODELS as readonly string[]).includes(v)
+  return typeof v === "string" && v.trim() !== "" && v.trim().length <= 100
 }

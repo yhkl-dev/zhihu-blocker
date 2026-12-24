@@ -2,7 +2,7 @@
   "name": "zhihu-blocker",
   "displayName": "Zhihu blocker - 知乎屏蔽器",
   "version": "0.3.1",
-  "description": "Hide ads and promotional modules on Zhihu, with optional AI soft-ad detection via your own DeepSeek API key.",
+  "description": "Hide ads and promotional modules on Zhihu, with optional AI soft-ad detection via DeepSeek or a local OpenAI-compatible model.",
   "author": "kaiyang939325@gmail.com",
   "license": "MIT",
   "packageManager": "pnpm@11.10.0",
@@ -40,7 +40,12 @@
     "host_permissions": [
       "https://*.zhihu.com/*",
       "https://zhihu.com/*",
-      "https://api.deepseek.com/*"
+      "https://api.deepseek.com/*",
+      "http://localhost/*",
+      "http://127.0.0.1/*"
+    ],
+    "optional_host_permissions": [
+      "http://*/*"
     ],
     "permissions": [
       "storage"

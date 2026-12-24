@@ -2,7 +2,12 @@
 // content script 经 chrome.runtime.sendMessage 调本 worker 调 DeepSeek,
 // 避免 content 跨域 + key 暴露页面上下文。
 // 同时作为 sync 用户数据的唯一写入口,串行化所有 read-modify-write。
-import { DEFAULT_AI_MODEL, type AiModel } from "~src/ai-model"
+import {
+  DEFAULT_AI_BASE_URL,
+  DEFAULT_AI_MODEL,
+  isLocalAiBaseUrl,
+  type AiModel
+} from "~src/ai-model"
 import {
   clearJudgments,
   loadJudgments,
@@ -55,6 +60,7 @@ let judgmentMap: Record<string, Judgment> = {}
 let whitelistSet: Set<string> = new Set()
 let aiEnable = false
 let aiModel: AiModel = DEFAULT_AI_MODEL
+let aiBaseUrl = DEFAULT_AI_BASE_URL
 let hasKey = false
 let confidenceThreshold = 0.8
 let maxCalls = 200
@@ -100,6 +106,7 @@ function incCallCount(): void {
 interface TestKeyMessage {
   type: "testApiKey"
   apiKey: string
+  baseUrl?: string
 }
 
 // 外部消息走边界:逐字段校验,不裸转
@@ -122,7 +129,11 @@ function isJudgeMessage(m: unknown): m is JudgeMessage {
 function isTestKeyMessage(m: unknown): m is TestKeyMessage {
   if (typeof m !== "object" || m === null) return false
   const o = m as Record<string, unknown>
-  return o.type === "testApiKey" && typeof o.apiKey === "string"
+  return (
+    o.type === "testApiKey" &&
+    typeof o.apiKey === "string" &&
+    (o.baseUrl === undefined || typeof o.baseUrl === "string")
+  )
 }
 
 async function loadState(): Promise<void> {
@@ -136,9 +147,10 @@ async function loadState(): Promise<void> {
   whitelistSet = new Set(wl)
   aiEnable = cfg.aiEnable
   aiModel = cfg.aiModel
+  aiBaseUrl = cfg.aiBaseUrl
   confidenceThreshold = cfg.aiConfidence
   maxCalls = cfg.aiMaxCallsPerSession
-  hasKey = key !== ""
+  hasKey = key !== "" || isLocalAiBaseUrl(cfg.aiBaseUrl)
 }
 
 // SW 冷启动先等初始状态就绪,否则首条 judge 消息读到默认 aiEnable=false/hasKey=false 直接放行
@@ -260,7 +272,8 @@ async function handleJudge(m: JudgeMessage): Promise<JudgeResponse> {
       key,
       samples,
       { title: m.title, signals: m.signals },
-      aiModel
+      aiModel,
+      aiBaseUrl
     )
     // 判定期间样本被远端更新:旧 prompt 的结果丢弃,不落缓存
     if (epoch !== samplesEpoch) {
@@ -287,7 +300,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     return true // 保持 channel 等异步响应
   }
   if (isTestKeyMessage(msg)) {
-    void testApiKey(msg.apiKey).then(sendResponse)
+    void testApiKey(msg.apiKey, msg.baseUrl).then(sendResponse)
     return true
   }
   if (isSyncOpMessage(msg)) {
