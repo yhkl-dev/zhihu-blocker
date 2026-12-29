@@ -47,12 +47,14 @@ function pickSamples(
 ): Sample[] {
   return samples
     .filter((s) => s.label === label)
-    .sort((a, b) => {
-      const diff =
-        overlap(charGrams(b.text.slice(0, MAX_SAMPLE_TEXT)), targetGrams) -
-        overlap(charGrams(a.text.slice(0, MAX_SAMPLE_TEXT)), targetGrams)
-      return diff !== 0 ? diff : b.ts - a.ts
-    })
+    .map((s) => ({
+      sample: s,
+      score: overlap(charGrams(s.text.slice(0, MAX_SAMPLE_TEXT)), targetGrams)
+    }))
+    .sort((a, b) =>
+      a.score !== b.score ? b.score - a.score : b.sample.ts - a.sample.ts
+    )
+    .map(({ sample }) => sample)
     .slice(0, SAMPLE_PER_LABEL)
 }
 
