@@ -138,3 +138,14 @@ export class WriteQueue {
     return p
   }
 }
+
+
+// 串行队列工厂:then + catch 归零,重入安全。background 多条异步链共用。
+export function serialQueue<T = void>(): (fn: () => Promise<T>) => Promise<T> {
+  let queue: Promise<unknown> = Promise.resolve()
+  return (fn) => {
+    const p = queue.then(fn)
+    queue = p.catch(() => {})
+    return p
+  }
+}

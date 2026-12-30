@@ -19,6 +19,8 @@ export function ensureStyle(): void {
   style.id = STYLE_ID
   style.textContent = `
 [${HIDDEN_ATTR}],[${AUTHOR_BLOCKED_ATTR}],[${AI_HIDE_ATTR}]{display:none!important}
+[data-zhihu-blocker-collapsed] [itemprop="text"],[data-zhihu-blocker-collapsed] [itemprop="articleBody"],[data-zhihu-blocker-collapsed] .RichText,[data-zhihu-blocker-collapsed] .CommentContent{display:none!important}
+.zb-collapse-tip{display:flex;align-items:center;gap:8px;margin:8px 0;padding:8px 12px;font-size:13px;color:#8590a6;background:#f6f7f9;border-radius:4px}
 [${AI_FLAG_ATTR}]{outline:2px solid #ff9a2e!important;outline-offset:-2px}
 [${LAYOUT_MAIN_ATTR}]{flex:1 1 auto!important;width:auto!important;max-width:none!important;margin-right:0!important}
 [${LAYOUT_MAIN_ATTR}] ${MAIN_COLUMN_SELECTOR}{width:auto!important;max-width:none!important}

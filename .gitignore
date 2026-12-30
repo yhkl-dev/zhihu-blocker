@@ -36,3 +36,6 @@ dist/
 
 # typescript
 *.tsbuildinfo
+
+# 商店素材截图(含真实登录态内容,不入库)
+/assets/store/

@@ -17,6 +17,7 @@ describe("config", () => {
   it("无存储回落全默认", async () => {
     const cfg = await loadConfig()
     expect(cfg["feed-ads"]).toBe(true)
+    expect(cfg.communityShare).toBe(false)
     expect(cfg.sidebar).toBe(true)
     expect(cfg.ads).toBe(true)
     expect(cfg.aiEnable).toBe(false)
@@ -25,6 +26,7 @@ describe("config", () => {
     expect(cfg.aiModel).toBe("deepseek-flash")
     expect(cfg.aiBaseUrl).toBe("https://api.deepseek.com")
     expect(cfg.aiMaxCallsPerSession).toBe(200)
+    expect(cfg.communityShare).toBe(false)
   })
 
   it("部分覆盖与默认合并", async () => {
@@ -42,6 +44,7 @@ describe("config", () => {
   it("脏数据回落默认,类型错不越界", async () => {
     await chrome.storage.sync.set({
       config: {
+        communityShare: "yes",
         aiEnable: "yes",
         aiConfidence: 5,
         aiModel: 42,
@@ -112,5 +115,24 @@ describe("patterns", () => {
       (_, i) => `词${i}` + "甲".repeat(40)
     )
     await expect(savePatterns(huge)).rejects.toThrow("同步空间上限")
+  })
+})
+
+describe("aiProvider 配置", () => {
+  it("默认 api,合法值写入,非法值回落", async () => {
+    expect((await loadConfig()).aiProvider).toBe("api")
+    await chrome.storage.sync.set({ config: { aiProvider: "nano" } })
+    expect((await loadConfig()).aiProvider).toBe("nano")
+    await chrome.storage.sync.set({ config: { aiProvider: "gpt" } })
+    expect((await loadConfig()).aiProvider).toBe("api")
+  })
+})
+
+describe("communityShare 配置", () => {
+  it("合法值写入,非法值忽略", async () => {
+    await chrome.storage.sync.set({ config: { communityShare: true } })
+    expect((await loadConfig()).communityShare).toBe(true)
+    await chrome.storage.sync.set({ config: { communityShare: 1 } })
+    expect((await loadConfig()).communityShare).toBe(false)
   })
 })

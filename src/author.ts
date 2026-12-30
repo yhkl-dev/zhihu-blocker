@@ -75,6 +75,10 @@ export function parseTitle(card: Element): string {
   return parseZop(card).title
 }
 
+export function findContentCards(root: ParentNode): Element[] {
+  return findCards(root)
+}
+
 function findCards(root: ParentNode): Element[] {
   const cards: Element[] = []
   if (root instanceof Element && root.matches(CONTENT_SELECTOR)) {

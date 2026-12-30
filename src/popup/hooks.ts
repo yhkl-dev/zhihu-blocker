@@ -2,8 +2,18 @@ import { useEffect, useState } from "react"
 
 import type { AiModel } from "~src/ai-model"
 import { loadBlocklist, type BlockedAuthor } from "~src/blocklist"
+import {
+  COMMUNITY_KW_KEY,
+  COMMUNITY_LAST_ERROR_KEY,
+  loadCommunityKw,
+  type CommunityKw
+} from "~src/community"
 import type { RuleHealthResponse } from "~src/health"
 import { clearJudgments, loadJudgments, type Judgment } from "~src/judgments"
+import {
+  probeNanoCapability,
+  type NanoAvailability
+} from "~src/nano"
 import { loadSamples, type Sample } from "~src/samples"
 import { sigKey } from "~src/sig-key"
 import {
@@ -235,6 +245,8 @@ export interface Stats {
   maxCalls: number
   hasKey: boolean
   aiEnable: boolean
+  aiProvider: "api" | "nano"
+  nanoStatus: NanoAvailability
   lastError: string | null
 }
 
@@ -244,6 +256,8 @@ export function useStats(aiEnable: boolean) {
     maxCalls: 200,
     hasKey: false,
     aiEnable: false,
+    aiProvider: "api",
+    nanoStatus: "missing",
     lastError: null
   })
 
@@ -389,4 +403,87 @@ export function useRuleHealth() {
   }, [])
 
   return { data, error, refresh }
+}
+
+
+// 社区共享关键词:状态来自 storage.local 缓存,刷新走 background 单写者
+export function useCommunityKw() {
+  const [kw, setKw] = useState<CommunityKw | null>(null)
+  const [lastError, setLastError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+
+  useEffect(() => {
+    let active = true
+    const apply = async (): Promise<void> => {
+      const [data, errRaw] = await Promise.all([
+        loadCommunityKw(),
+        chrome.storage.local.get(COMMUNITY_LAST_ERROR_KEY)
+      ])
+      if (!active) return
+      setKw(data)
+      const e = errRaw[COMMUNITY_LAST_ERROR_KEY]
+      setLastError(typeof e === "string" ? e : null)
+    }
+    void apply()
+    const listener = (
+      changes: Record<string, unknown>,
+      area: string
+    ): void => {
+      if (area !== "local") return
+      if (changes[COMMUNITY_KW_KEY] || changes[COMMUNITY_LAST_ERROR_KEY]) {
+        void apply()
+      }
+    }
+    chrome.storage.onChanged.addListener(listener)
+    return () => {
+      active = false
+      chrome.storage.onChanged.removeListener(listener)
+    }
+  }, [])
+
+  async function refresh(): Promise<void> {
+    setBusy(true)
+    try {
+      const resp = (await chrome.runtime.sendMessage({
+        type: "communityRefresh"
+      })) as { ok?: unknown; result?: unknown; error?: unknown } | undefined
+      if (resp && resp.ok === true && resp.result && typeof resp.result === "object") {
+        setKw(resp.result as CommunityKw)
+        setLastError(null)
+      } else if (resp && resp.ok === false) {
+        setLastError(typeof resp.error === "string" ? resp.error : "刷新失败")
+      } else {
+        setLastError("刷新失败:后台无响应")
+      }
+    } catch {
+      setLastError("刷新失败:无法连接后台")
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return { kw, lastError, busy, refresh }
+}
+
+
+// Chrome 内置模型能力:popup 直调探测(popup 是扩展页面,可直接访问 API)
+export function useNanoCapability() {
+  const [status, setStatus] = useState<NanoAvailability>("missing")
+  const [busy, setBusy] = useState(false)
+
+  useEffect(() => {
+    let active = true
+    void probeNanoCapability().then((n) => {
+      if (active) setStatus(n)
+    })
+    return () => {
+      active = false
+    }
+  }, [])
+
+  function recheck(): void {
+    void probeNanoCapability().then(setStatus)
+  }
+
+  return { status, busy, setBusy, recheck }
 }

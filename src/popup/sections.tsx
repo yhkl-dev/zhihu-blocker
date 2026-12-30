@@ -9,11 +9,14 @@ import {
 import { exportBackupText } from "~src/backup"
 import { PAGE_LABELS } from "~src/health"
 import { judgmentPreview } from "~src/judgments"
+import { triggerNanoDownload } from "~src/nano"
 import { ensureOriginPermission } from "~src/origin"
 import {
   useAdJudgments,
   useApiKey,
   useBlocklist,
+  useCommunityKw,
+  useNanoCapability,
   usePatterns,
   useRuleHealth,
   useSamples,
@@ -24,6 +27,28 @@ import { CATEGORIES } from "~src/rules"
 import type { Sample } from "~src/samples"
 import type { Config } from "~src/storage"
 import { remoteImportBackup } from "~src/sync-client"
+
+// 卡片共用的 inline 样式常量:杀对象字面量复读机
+const S = {
+  flexRow: { display: "flex", alignItems: "center" } as React.CSSProperties,
+  hint: { fontSize: 11, color: "#8590a6" } as React.CSSProperties,
+  btn: {
+    padding: "4px 10px",
+    fontSize: 12,
+    border: "1px solid #ebebeb",
+    borderRadius: 4,
+    background: "transparent",
+    cursor: "pointer"
+  } as React.CSSProperties,
+  miniBtn: {
+    padding: "2px 8px",
+    fontSize: 11,
+    border: "1px solid #ebebeb",
+    borderRadius: 4,
+    background: "transparent",
+    cursor: "pointer"
+  } as React.CSSProperties
+}
 
 export function CategorySection({
   config,
@@ -38,8 +63,7 @@ export function CategorySection({
         <label
           key={cat.id}
           style={{
-            display: "flex",
-            alignItems: "center",
+            ...S.flexRow,
             gap: 8,
             padding: "6px 0"
           }}>
@@ -64,6 +88,7 @@ export function AiToggleSection({
 }) {
   const [baseDraft, setBaseDraft] = useState<string | null>(null)
   const [modelDraft, setModelDraft] = useState<string | null>(null)
+  const nano = useNanoCapability()
 
   function commitBase(): void {
     if (baseDraft !== null && baseDraft !== config.aiBaseUrl) {
@@ -83,8 +108,7 @@ export function AiToggleSection({
     <div style={{ marginBottom: 8 }}>
       <label
         style={{
-          display: "flex",
-          alignItems: "center",
+          ...S.flexRow,
           gap: 8,
           padding: "4px 0"
         }}>
@@ -95,15 +119,73 @@ export function AiToggleSection({
         />
         启用 AI 自动识别
       </label>
-      <div style={{ fontSize: 11, color: "#8590a6", marginTop: 4 }}>
+      <div style={{ ...S.hint, marginTop: 4 }}>
         关键词/话术/惯犯任一命中才送 LLM。默认 DeepSeek;可填本地 OpenAI
         兼容服务地址(如 Ollama http://localhost:11434/v1)。
       </div>
+      {config.aiProvider === "nano" && (
+        <div style={{ fontSize: 11, margin: "4px 0", color: "#646464" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <span>
+              {nano.status === "readily" && "内置模型可用 · 免费,不出设备"}
+              {nano.status === "after-download" &&
+                "内置模型未下载(约 2GB,一次性)"}
+              {nano.status === "no" && "当前浏览器不支持内置模型"}
+              {nano.status === "missing" && "此版本 Chrome 无内置模型 API"}
+            </span>
+            {nano.status === "after-download" && (
+              <button
+                type="button"
+                onClick={() => {
+                  nano.setBusy(true)
+                  void triggerNanoDownload()
+                    .then(() => nano.recheck())
+                    .then(() => {
+                      // 下载完成后让 SW 重探测,把状态翻到 readily
+                      void chrome.runtime.sendMessage({
+                        type: "nanoDownloaded"
+                      })
+                    })
+                    .finally(() => nano.setBusy(false))
+                }}
+                disabled={nano.busy}
+                style={{ ...S.miniBtn }}>
+                {nano.busy ? "下载中…" : "立即下载"}
+              </button>
+            )}
+            {(nano.status === "no" || nano.status === "missing") && (
+              <button
+                type="button"
+                onClick={nano.recheck}
+                style={{ ...S.miniBtn }}>
+                重新检测
+              </button>
+            )}
+          </div>
+        </div>
+      )}
       <label
-        htmlFor="ai-base-url"
         style={{
-          display: "flex",
-          alignItems: "center",
+          ...S.flexRow,
+          gap: 8,
+          padding: "2px 0 4px",
+          fontSize: 12
+        }}>
+        <input
+          type="checkbox"
+          checked={config.aiProvider === "nano"}
+          onChange={() =>
+            setValue("aiProvider", config.aiProvider === "nano" ? "api" : "nano")
+          }
+        />
+        使用 Chrome 内置模型(免费,无需 API key)
+      </label>
+      {config.aiProvider === "api" && (
+        <>
+          <label
+            htmlFor="ai-base-url"
+        style={{
+          ...S.flexRow,
           gap: 8,
           padding: "4px 0",
           fontSize: 12
@@ -132,8 +214,7 @@ export function AiToggleSection({
       <label
         htmlFor="ai-model"
         style={{
-          display: "flex",
-          alignItems: "center",
+          ...S.flexRow,
           gap: 8,
           padding: "4px 0",
           fontSize: 12
@@ -164,11 +245,12 @@ export function AiToggleSection({
             <option key={m} value={m} />
           ))}
         </datalist>
-      </label>
+          </label>
+        </>
+      )}
       <label
         style={{
-          display: "flex",
-          alignItems: "center",
+          ...S.flexRow,
           gap: 8,
           padding: "2px 0 4px",
           fontSize: 12
@@ -224,14 +306,7 @@ export function PatternsSection() {
               setNewPattern("")
             }
           }}
-          style={{
-            padding: "4px 10px",
-            fontSize: 12,
-            border: "1px solid #ebebeb",
-            borderRadius: 4,
-            background: "transparent",
-            cursor: "pointer"
-          }}>
+          style={{ ...S.btn }}>
           添加
         </button>
       </div>
@@ -339,8 +414,7 @@ export function ApiKeySection({
     <div style={{ marginBottom: 8 }}>
       <div
         style={{
-          display: "flex",
-          alignItems: "center",
+          ...S.flexRow,
           gap: 8,
           fontSize: 13
         }}>
@@ -413,8 +487,7 @@ export function ThresholdSection({
       <label
         htmlFor="confidence-threshold"
         style={{
-          display: "flex",
-          alignItems: "center",
+          ...S.flexRow,
           gap: 8,
           fontSize: 13
         }}>
@@ -450,9 +523,13 @@ export function StatsLine({ aiEnable }: { aiEnable: boolean }) {
         borderTop: "1px solid #f0f0f0"
       }}>
       本会话调用:{stats.callCount}/{stats.maxCalls}
-      {!stats.hasKey && " · 未填 key"}
+      {!stats.hasKey && stats.aiProvider !== "nano" && " · 未填 key"}
+      {stats.aiProvider === "nano" &&
+        stats.nanoStatus !== "readily" &&
+        " · 内置模型未就绪"}
       {stats.aiEnable &&
         stats.hasKey &&
+        stats.aiProvider !== "nano" &&
         stats.callCount >= stats.maxCalls &&
         " · 已达上限"}
       {stats.lastError && (
@@ -495,7 +572,7 @@ export function RuleHealthSection() {
           ? `(${hitCount}/${enabled.length} 命中${missingCount ? ` · 疑似失效 ${missingCount}` : ""})`
           : ""}
       </h3>
-      <div style={{ fontSize: 11, color: "#8590a6", marginBottom: 12 }}>
+      <div style={{ ...S.hint, marginBottom: 12 }}>
         {error ? (
           error
         ) : data ? (
@@ -524,14 +601,7 @@ export function RuleHealthSection() {
             <button
               type="button"
               onClick={refresh}
-              style={{
-                padding: "2px 8px",
-                fontSize: 11,
-                border: "1px solid #ebebeb",
-                borderRadius: 4,
-                background: "transparent",
-                cursor: "pointer"
-              }}>
+              style={{ ...S.miniBtn }}>
               重新检查
             </button>
           </>
@@ -693,7 +763,7 @@ export function SamplesSection() {
       <div style={{ marginBottom: 8 }}>
         <label
           htmlFor="sample-text"
-          style={{ fontSize: 11, color: "#8590a6", display: "block" }}>
+          style={{ ...S.hint, display: "block" }}>
           粘贴回答正文作为标注样本
         </label>
         <textarea
@@ -739,18 +809,11 @@ export function SamplesSection() {
                 setSampleText("")
               }
             }}
-            style={{
-              padding: "4px 10px",
-              fontSize: 12,
-              border: "1px solid #ebebeb",
-              borderRadius: 4,
-              background: "transparent",
-              cursor: "pointer"
-            }}>
+            style={{ ...S.btn }}>
             添加样本
           </button>
         </div>
-        <div style={{ fontSize: 11, color: "#8590a6", marginTop: 4 }}>
+        <div style={{ ...S.hint, marginTop: 4 }}>
           回答卡可点"软广/非软广"按钮直接标注。样本注入 LLM prompt
           提准度;增删样本会清空旧判定缓存。
         </div>
@@ -881,7 +944,7 @@ export function BackupSection() {
           />
         </label>
       </div>
-      <div style={{ fontSize: 11, color: "#8590a6", marginBottom: 12 }}>
+      <div style={{ ...S.hint, marginBottom: 12 }}>
         {message || "不含 API key 与判定缓存;导入覆盖当前配置。"}
       </div>
     </>
@@ -952,6 +1015,103 @@ export function BlocklistSection() {
           </button>
         </div>
       )}
+    </>
+  )
+}
+
+
+const COMMUNITY_ISSUE_URL = "https://github.com/yhkl-dev/zhihu-blocker/issues/new"
+
+export function CommunitySection({
+  config,
+  setValue
+}: {
+  config: Config
+  setValue: <K extends keyof Config>(id: K, value: Config[K]) => void
+}) {
+  const { kw, lastError, busy, refresh } = useCommunityKw()
+
+  function suggestWord(): void {
+    const title = encodeURIComponent("建议社区关键词:")
+    const body = encodeURIComponent(
+      "关键词:\n理由/示例文案:\n\n(合并 PR 后随版本推送;请勿提交辱骂/泛化词)"
+    )
+    void chrome.tabs.create({ url: `${COMMUNITY_ISSUE_URL}?title=${title}&body=${body}` })
+  }
+
+  return (
+    <>
+      <h3 style={{ margin: "0 0 8px", fontSize: 14, color: "#646464" }}>
+        社区共享语料
+      </h3>
+      <label
+        style={{
+          ...S.flexRow,
+          gap: 8,
+          padding: "4px 0"
+        }}>
+        <input
+          type="checkbox"
+          checked={config.communityShare}
+          onChange={() => setValue("communityShare", !config.communityShare)}
+        />
+        启用社区共享关键词
+      </label>
+      <div style={{ ...S.hint, marginBottom: 8 }}>
+        众人维护的导流词库,拉取自本仓库;命中词且未启用 AI 时折叠内容,可点开。
+        关闭即失效,不影响个人关键词。
+      </div>
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 8,
+          marginBottom: 4
+        }}>
+        <span style={{ ...S.hint, flex: 1 }}>
+          {kw
+            ? `${kw.patterns.length} 词 · v${kw.version} · 更新于 ${new Date(kw.updatedAt).toLocaleString()}`
+            : "尚未拉取词库"}
+        </span>
+        <button
+          type="button"
+          onClick={() => void refresh()}
+          disabled={busy}
+          style={{
+            padding: "2px 8px",
+            fontSize: 11,
+            border: "1px solid #ebebeb",
+            borderRadius: 4,
+            background: "transparent",
+            cursor: busy ? "default" : "pointer",
+            opacity: busy ? 0.5 : 1,
+            whiteSpace: "nowrap"
+          }}>
+          {busy ? "刷新中…" : "立即刷新"}
+        </button>
+        <button
+          type="button"
+          onClick={suggestWord}
+          style={{
+            padding: "2px 8px",
+            fontSize: 11,
+            border: "1px solid #ebebeb",
+            borderRadius: 4,
+            background: "transparent",
+            cursor: "pointer",
+            whiteSpace: "nowrap"
+          }}>
+          提交新词
+        </button>
+      </div>
+      {lastError && (
+        <div
+          style={{ fontSize: 11, color: "#f53f3f", marginBottom: 12, wordBreak: "break-all" }}>
+          最近错误:{lastError}
+        </div>
+      )}
+      <div style={{ height: 4 }} />
     </>
   )
 }
