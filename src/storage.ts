@@ -1,9 +1,11 @@
 import {
   DEFAULT_AI_BASE_URL,
   DEFAULT_AI_MODEL,
+  DEFAULT_AI_PROVIDER,
   isAiModel,
   normalizeAiBaseUrl,
-  type AiModel
+  type AiModel,
+  type AiProvider
 } from "~src/ai-model"
 import { CATEGORIES, type Category } from "~src/rules"
 import { PATTERNS_KEY } from "~src/sync-keys"
@@ -26,6 +28,10 @@ export type Config = Record<Category, boolean> & {
   aiBaseUrl: string
   /** 单会话 LLM 调用上限,防成本爆炸 */
   aiMaxCallsPerSession: number
+  /** 社区共享关键词:启用后拉公共词库,命中词且 AI 未开时折叠内容 */
+  communityShare: boolean
+  /** 判定 provider:api = OpenAI 兼容(DeepSeek/本地),nano = Chrome 内置模型 */
+  aiProvider: AiProvider
 }
 
 // 只收已知字段且类型合法,脏数据回落默认值
@@ -56,6 +62,12 @@ export function sanitizeConfig(raw: unknown): Partial<Config> {
   ) {
     out.aiMaxCallsPerSession = Math.max(0, Math.floor(o.aiMaxCallsPerSession))
   }
+  if (typeof o.communityShare === "boolean") {
+    out.communityShare = o.communityShare
+  }
+  if (o.aiProvider === "api" || o.aiProvider === "nano") {
+    out.aiProvider = o.aiProvider
+  }
   return out
 }
 
@@ -81,7 +93,9 @@ export function defaultConfig(): Config {
     aiConfidence: 0.8,
     aiModel: DEFAULT_AI_MODEL,
     aiBaseUrl: DEFAULT_AI_BASE_URL,
-    aiMaxCallsPerSession: 200
+    aiMaxCallsPerSession: 200,
+    communityShare: false,
+    aiProvider: DEFAULT_AI_PROVIDER
   }
 }
 
@@ -102,7 +116,7 @@ export function sanitizePatterns(raw: unknown): string[] {
     : []
 }
 
-function dedupePatterns(list: string[]): string[] {
+export function dedupePatterns(list: string[]): string[] {
   const seen = new Set<string>()
   const out: string[] = []
   for (const p of list) {

@@ -3,7 +3,8 @@ import {
   COMMENT_CONTENT_SELECTOR,
   CONTENT_SELECTOR,
   findAuthorCards,
-  findCommentCards
+  findCommentCards,
+  findContentCards
 } from "~src/author"
 import {
   applyBlocklist,
@@ -21,6 +22,12 @@ import {
   toSigKeySet,
   type BlockedAuthor
 } from "~src/blocklist"
+import { COMMUNITY_KW_KEY, loadCommunityKw } from "~src/community"
+import {
+  clearCommunityCollapse,
+  collapseCard,
+  communityHit
+} from "~src/community-collapse"
 import { getFullText, getSignature, getTextSignature } from "~src/content-sig"
 import {
   collectRuleHealth,
@@ -99,6 +106,36 @@ function activeRules(config: Config): typeof RULES {
   return RULES.filter((rule) => config[rule.category as Category] === true)
 }
 
+// AI 初筛用词:社区词启用时并进用户词(不可变重组,不 mutate 任一方)
+function scoringPatterns(): string[] {
+  return communityEnabled ? [...patterns, ...communityPatterns] : patterns
+}
+
+// 社区折叠通道:命中词且 AI 未开 = AI 链路的降级表现。
+// 开 AI 或关社区时由调用方 clearCommunityCollapse 全量恢复。
+function applyCommunityCollapse(root: ParentNode): void {
+  if (!communityEnabled || aiEnable || communityPatterns.length === 0) return
+  // 折叠不看作者 hash:无 hash 的水合前卡同样折叠,走原始内容卡遍历
+  for (const card of findContentCards(root)) {
+    if (collapsedDismissed.has(card)) continue
+    const text = getFullText(card)
+    const matches = communityHit(text, communityPatterns)
+    if (matches.length > 0) collapseCard(card, matches)
+  }
+  for (const { item, text } of findCommentCards(root)) {
+    if (collapsedDismissed.has(item)) continue
+    const matches = communityHit(text, communityPatterns)
+    if (matches.length > 0) collapseCard(item, matches)
+  }
+}
+
+// 展开过的卡本会话不再折叠;事件由 community-collapse 注入的按钮 dispatch
+function bindCollapseDismiss(): void {
+  document.addEventListener("zb-collapse-expanded", (e) => {
+    if (e.target instanceof Element) collapsedDismissed.add(e.target)
+  })
+}
+
 function buildAuthorAdSet(map: Record<string, Judgment>): Set<string> {
   return new Set(
     Object.values(map)
@@ -117,6 +154,11 @@ let aiScanAll = false
 let aiModel: AiModel = DEFAULT_AI_MODEL
 let confidenceThreshold = 0.8
 let patterns: string[] = []
+// 社区词独立缓存态:与用户 patterns 分离存储,打分时合并
+let communityEnabled = false
+let communityPatterns: string[] = []
+// 用户展开过的卡本会话不再折叠
+const collapsedDismissed = new WeakSet<Element>()
 // 配置变更时更新,onMutations 闭包读它,避免用启动时快照
 let rules: ReadonlyArray<(typeof RULES)[number]> = []
 const pendingSigs = new Set<string>()
@@ -311,7 +353,7 @@ function applyAiCards(root: ParentNode): void {
     const text = getFullText(card)
     if (!text) continue
     // 高召回初筛 + 可选全量送判;命中任一信号即送 LLM
-    const scored = scoreAdSignals(text, patterns)
+    const scored = scoreAdSignals(text, scoringPatterns())
     const knownAuthor = authorId !== "" && authorAdSet.has(authorId)
     if (!aiScanAll && !scored.hit && !knownAuthor) continue
     const signals = [...scored.signals]
@@ -410,7 +452,7 @@ function applyCommentAiCards(root: ParentNode): void {
       continue
     }
     if (pendingSigs.has(sig)) continue
-    const scored = scoreAdSignals(text, patterns)
+    const scored = scoreAdSignals(text, scoringPatterns())
     const knownAuthor = authorId !== "" && authorAdSet.has(authorId)
     if (!aiScanAll && !scored.hit && !knownAuthor) continue
     const signals = [...scored.signals]
@@ -492,6 +534,7 @@ function onMutations(
       hideIfMatches(el, rules)
       applyTo(el, rules)
       applyBlocklist(el, idSet, sigSet)
+      applyCommunityCollapse(el)
       applyAiCards(el)
       applyCommentAiCards(el)
       injectCardButtons(el)
@@ -501,12 +544,14 @@ function onMutations(
       if (card && card !== el) injectCardButtons(card)
       const comment = el.closest(COMMENT_CONTENT_SELECTOR)
       if (comment && comment !== el) {
+        applyCommunityCollapse(comment)
         applyCommentAiCards(comment)
         injectCommentButtons(comment)
       }
       const commentItem = commentItemFor(el)
       if (commentItem && commentItem !== el) {
         applyBlocklist(commentItem, idSet, sigSet)
+        applyCommunityCollapse(commentItem)
         applyCommentAiCards(commentItem)
         injectCommentButtons(commentItem)
       }
@@ -525,6 +570,7 @@ function onMutations(
       // 服务端首屏卡可能先无作者 hash,水合后才补 data 属性;此时要补跑屏蔽/AI
       if (m.type === "attributes") {
         applyBlocklist(targetCard, idSet, sigSet)
+        applyCommunityCollapse(targetCard)
         applyAiCards(targetCard)
       }
       injectCardButtons(targetCard)
@@ -532,6 +578,7 @@ function onMutations(
     const targetComment = mutationTargetComment(m)
     if (targetComment) {
       applyBlocklist(targetComment, idSet, sigSet)
+      applyCommunityCollapse(targetComment)
       applyCommentAiCards(targetComment)
       injectCommentButtons(targetComment)
     }
@@ -546,6 +593,7 @@ export function getRuleHealth(
 
 export function start(): void {
   ensureStyle()
+  bindCollapseDismiss()
   chrome.runtime.onMessage.addListener(
     (msg: unknown, _sender, sendResponse) => {
       if (
@@ -589,6 +637,13 @@ export function start(): void {
         removeFlagButtons(document)
       }
     }
+    if (changes[COMMUNITY_KW_KEY]) {
+      // 社区词库被后台刷新:更新内存态并重扫折叠
+      void loadCommunityKw().then((kw) => {
+        communityPatterns = kw ? kw.patterns : []
+        applyCommunityCollapse(document)
+      })
+    }
     if (changes.config) {
       // 分类开关变了:摘全部规则隐藏 attr,按新配置全量重扫。
       // 布局修复先复原;重扫后 sidebar 类仍开则重新标。
@@ -597,6 +652,8 @@ export function start(): void {
         restoreLayouts(document)
         unhideAll(document)
         applyTo(document, rules)
+        communityEnabled = cfg.communityShare
+        if (!communityEnabled) clearCommunityCollapse(document)
       })
     }
     if (changes.config || changes.aiJudgments || isDataChange(changes, area)) {
@@ -606,6 +663,12 @@ export function start(): void {
           // 关 AI:摘橙框/已藏 + flag 按钮,不碰规则和黑名单的隐藏
           clearAiMarks(document)
           removeFlagButtons(document)
+        }
+        if (aiEnable) {
+          // 折叠是 AI 未开时的降级表现:开 AI 即全量恢复,交给 AI 重判
+          clearCommunityCollapse(document)
+        } else {
+          applyCommunityCollapse(document)
         }
         applyAiCards(document)
         applyCommentAiCards(document)
@@ -630,6 +693,7 @@ export function start(): void {
     aiScanAll = config.aiScanAll
     confidenceThreshold = config.aiConfidence
     patterns = pats
+    communityEnabled = config.communityShare
     applyTo(document, rules)
     applyBlocklist(document, idSet, sigSet)
     applyAiCards(document)
@@ -638,6 +702,10 @@ export function start(): void {
     injectSampleButtons(document, onSample)
     injectFlagButtons(document, onFlagHide, onFlagNormal)
     injectCommentButtons(document)
+    void loadCommunityKw().then((kw) => {
+      communityPatterns = kw ? kw.patterns : []
+      applyCommunityCollapse(document)
+    })
     void chrome.runtime.sendMessage({ type: "ensureSync" }).catch(() => {})
     const observer = new MutationObserver((muts) => onMutations(muts, rules))
     observer.observe(document.body, {

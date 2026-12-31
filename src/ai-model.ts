@@ -2,6 +2,10 @@
 export const AI_MODELS = ["deepseek-flash", "deepseek-chat"] as const
 export type AiModel = string
 
+// 判定 provider:"api" = OpenAI 兼容(DeepSeek/本地 Ollama),"nano" = Chrome 内置模型
+export type AiProvider = "api" | "nano"
+export const DEFAULT_AI_PROVIDER: AiProvider = "api"
+
 export const DEFAULT_AI_MODEL: AiModel = AI_MODELS[0]
 export const DEFAULT_AI_BASE_URL = "https://api.deepseek.com"
 

@@ -359,6 +359,66 @@ test("评论:屏蔽作者、橙框反馈、白名单预览与撤销 toast", asyn
   }
 })
 
+test("社区词折叠:启用折叠评论、展开恢复、关闭全量复原", async () => {
+  const fx = await launchWithExtension()
+  try {
+    const worker = fx.worker
+    await worker.evaluate(async () => {
+      await chrome.storage.local.set({
+        zbCommunityKw: {
+          version: 1,
+          updatedAt: "2026-12-29T00:00:00.000Z",
+          patterns: ["领资料"]
+        }
+      })
+      await chrome.storage.sync.set({
+        config: { communityShare: true, aiEnable: false }
+      })
+    })
+    const page = await fx.context.newPage()
+    await page.goto("https://www.zhihu.com/question/123456")
+    const commentItem = page.locator('.CommentItemV2[data-id="c1"]')
+    await expect(commentItem).toHaveAttribute(
+      "data-zhihu-blocker-collapsed",
+      "1"
+    )
+    await expect(commentItem.locator(".CommentContent")).toBeHidden()
+    await expect(commentItem.locator(".zb-collapse-tip")).toBeVisible()
+
+    // 展开:attr 摘除、正文恢复,展开后重扫不再折
+    await commentItem.locator(".zb-collapse-expand").click()
+    await expect(commentItem).not.toHaveAttribute(
+      "data-zhihu-blocker-collapsed",
+      { timeout: 2000 }
+    )
+    await expect(commentItem.locator(".CommentContent")).toBeVisible()
+
+    // 无作者 hash 的卡(水合前状态)同样折叠
+    await page.evaluate(() => {
+      const card = document.createElement("div")
+      card.className = "Card ContentItem"
+      card.setAttribute("data-zop", JSON.stringify({ authorName: "无哈希作者" }))
+      card.innerHTML =
+        '<span class="RichText" itemprop="text">这条领资料也行</span>' +
+        '<div class="ContentItem-actions"></div>'
+      document.querySelector(".Question-mainColumn")?.append(card)
+    })
+    await expect(
+      page.locator('.ContentItem[data-zop]:not([data-za-extra-module])')
+    ).toHaveAttribute("data-zhihu-blocker-collapsed", "1")
+
+    // 关闭社区开关:全量复原
+    await worker.evaluate(async () => {
+      await chrome.storage.sync.set({ config: { communityShare: false } })
+    })
+    await expect(
+      page.locator("[data-zhihu-blocker-collapsed]")
+    ).toHaveCount(0)
+  } finally {
+    await closeFixture(fx)
+  }
+})
+
 test("搜索页/用户主页:侧栏隐藏、规则健康覆盖", async () => {
   const fx = await launchWithExtension()
   try {

@@ -3,6 +3,7 @@ import {
   AiJudgmentsSection,
   AiToggleSection,
   ApiKeySection,
+  CommunitySection,
   BackupSection,
   BlocklistSection,
   CategorySection,
@@ -27,6 +28,7 @@ function IndexPopup() {
         AI 软广识别(DeepSeek / 本地模型)
       </h3>
       <AiToggleSection config={config} setValue={setValue} />
+      <CommunitySection config={config} setValue={setValue} />
       <PatternsSection />
       <ApiKeySection baseUrl={config.aiBaseUrl} />
       <ThresholdSection config={config} setValue={setValue} />
