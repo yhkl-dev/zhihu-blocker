@@ -1,7 +1,7 @@
 {
   "name": "zhihu-blocker",
   "displayName": "Zhihu blocker - 知乎屏蔽器",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "屏蔽知乎广告、营销模块和伪装成经验分享的软广;AI 判定(DeepSeek/本地模型/Chrome 内置模型);个人关键词+社区共享屏蔽词库;本地优先。Hide Zhihu ads, promos and AI-detected soft ads.",
   "author": "kaiyang939325@gmail.com",
   "license": "MIT",
