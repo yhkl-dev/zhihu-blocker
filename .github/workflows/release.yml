@@ -56,6 +56,10 @@ jobs:
         if: steps.guard.outputs.should_release == 'true'
       - run: pnpm build
         if: steps.guard.outputs.should_release == 'true'
+      - run: pnpm exec playwright install --with-deps chromium
+        if: steps.guard.outputs.should_release == 'true'
+      - run: pnpm exec playwright test
+        if: steps.guard.outputs.should_release == 'true'
       - run: pnpm package
         if: steps.guard.outputs.should_release == 'true'
       - name: GitHub Release

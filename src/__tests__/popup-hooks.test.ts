@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
-import { createElement } from "react"
+import { act, createElement } from "react"
 import { createRoot } from "react-dom/client"
-import { act } from "react-dom/test-utils"
 import { describe, expect, it } from "vitest"
 
 import { useConfig } from "../popup/hooks"
